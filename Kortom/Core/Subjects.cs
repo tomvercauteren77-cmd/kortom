@@ -1,4 +1,4 @@
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>
 /// Vakken. De lijst is aan te passen (Instellingen); voor bekende vakken krijgt de samenvatting een vakgerichte

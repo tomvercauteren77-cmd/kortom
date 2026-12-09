@@ -1,12 +1,12 @@
 <#
-  Notulist Les installeren op deze laptop. Geen Python of .NET nodig: alles zit in de map app\.
+  Kortom installeren op deze laptop. Geen Python of .NET nodig: alles zit in de map app\.
     install.cmd                  dubbelklik (installeren of bijwerken)
-    install.ps1 -Uninstall       verwijderen (lessen in Documenten\Notulist Les blijven staan)
+    install.ps1 -Uninstall       verwijderen (lessen in Documenten\Kortom blijven staan)
   Opties voor tests: -InstallDir <map>  -NoShortcuts  -NoKey
 #>
 param(
     [switch]$Uninstall,
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Notulist Les'),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Kortom'),
     [switch]$NoShortcuts,
     [switch]$NoKey
 )
@@ -17,11 +17,11 @@ $shortcutDirs = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDA
 function Write-Step($t) { Write-Host "`n> $t" -ForegroundColor Cyan }
 
 if ($Uninstall) {
-    Write-Step 'Notulist Les verwijderen'
-    Get-Process NotulistLes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" } | Stop-Process -Force
+    Write-Step 'Kortom verwijderen'
+    Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" } | Stop-Process -Force
     if (-not $NoShortcuts) {
         foreach ($d in $shortcutDirs) {
-            $l = Join-Path $d 'Notulist Les.lnk'
+            $l = Join-Path $d 'Kortom.lnk'
             if ((Test-Path $l) -and ((New-Object -ComObject WScript.Shell).CreateShortcut($l).TargetPath -like "$InstallDir*")) { Remove-Item $l }
         }
     }
@@ -30,24 +30,24 @@ if ($Uninstall) {
         Remove-Item -Recurse -Force $InstallDir
         Write-Host "Verwijderd: $InstallDir"
     }
-    Write-Host 'Je lessen in Documenten\Notulist Les en je instellingen (%LOCALAPPDATA%\Notulist Les) zijn NIET verwijderd.'
+    Write-Host 'Je lessen in Documenten\Kortom en je instellingen (%LOCALAPPDATA%\Kortom) zijn NIET verwijderd.'
     Write-Host 'De Gemini-sleutel (GEMINI_API_KEY) blijft staan: Notulist gebruikt dezelfde.'
-    Write-Host "`nNotulist Les is verwijderd." -ForegroundColor Green
+    Write-Host "`nKortom is verwijderd." -ForegroundColor Green
     exit 0
 }
 
-$ver = (Get-Item (Join-Path $here 'app\NotulistLes.exe')).VersionInfo.ProductVersion
-Write-Host "Notulist Les $ver installeren" -ForegroundColor Green
+$ver = ((Get-Item (Join-Path $here 'app\Kortom.exe')).VersionInfo.ProductVersion -split '\+')[0]
+Write-Host "Kortom $ver installeren" -ForegroundColor Green
 if ([Environment]::OSVersion.Version.Build -lt 19041) {
-    Write-Host 'Notulist Les vraagt Windows 10 versie 2004 of nieuwer.' -ForegroundColor Red
+    Write-Host 'Kortom vraagt Windows 10 versie 2004 of nieuwer.' -ForegroundColor Red
     exit 1
 }
 
-# 1. Bestanden kopiëren (een draaiende Notulist Les eerst sluiten)
+# 1. Bestanden kopiëren (een draaiende Kortom eerst sluiten)
 Write-Step "Bestanden kopiëren naar $InstallDir"
-$running = Get-Process NotulistLes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" }
+$running = Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" }
 if ($running) {
-    Read-Host 'Notulist Les is nog open. Sluit het venster en druk dan Enter'
+    Read-Host 'Kortom is nog open. Sluit het venster en druk dan Enter'
     $running | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 1
 }
@@ -62,13 +62,13 @@ if (-not $NoShortcuts) {
     Write-Step 'Snelkoppelingen maken'
     $shell = New-Object -ComObject WScript.Shell
     foreach ($dir in $shortcutDirs) {
-        $lnk = $shell.CreateShortcut((Join-Path $dir 'Notulist Les.lnk'))
-        $lnk.TargetPath = Join-Path $InstallDir 'NotulistLes.exe'
+        $lnk = $shell.CreateShortcut((Join-Path $dir 'Kortom.lnk'))
+        $lnk.TargetPath = Join-Path $InstallDir 'Kortom.exe'
         $lnk.WorkingDirectory = $InstallDir
-        $lnk.IconLocation = (Join-Path $InstallDir 'NotulistLes.exe') + ',0'
-        $lnk.Description = 'Notulist Les: les opnemen, transcriberen en samenvatten'
+        $lnk.IconLocation = (Join-Path $InstallDir 'Kortom.exe') + ',0'
+        $lnk.Description = 'Kortom: les opnemen, transcriberen en samenvatten'
         $lnk.Save()
-        Write-Host "  $dir\Notulist Les.lnk"
+        Write-Host "  $dir\Kortom.lnk"
     }
 }
 
@@ -91,4 +91,4 @@ if (-not $NoKey) {
     }
 }
 
-Write-Host "`nKlaar! Start Notulist Les via de snelkoppeling op het bureaublad of in het Startmenu." -ForegroundColor Green
+Write-Host "`nKlaar! Start Kortom via de snelkoppeling op het bureaublad of in het Startmenu." -ForegroundColor Green

@@ -4,8 +4,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
-    <RootNamespace>Notulist</RootNamespace>
-    <AssemblyName>NotulistLes</AssemblyName>
+    <RootNamespace>Kortom</RootNamespace>
+    <AssemblyName>Kortom</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
@@ -18,9 +18,9 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <Version>1.0.0</Version>
-    <Product>Notulist Les</Product>
+    <Product>Kortom</Product>
     <SatelliteResourceLanguages>nl;en</SatelliteResourceLanguages>
-    <ApplicationIcon>Assets\notulist.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\kortom.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -32,7 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\notulist.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\kortom.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Help.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

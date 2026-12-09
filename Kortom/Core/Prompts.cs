@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>Opdrachten voor Gemini: transcriptie (zonder sprekers) en les-samenvatting.</summary>
 public static class Prompts

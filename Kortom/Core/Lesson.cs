@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Notulist;
+namespace Kortom;
 
 public class Chunk
 {
@@ -111,7 +111,7 @@ public class Lesson
             ["verwachte_termen"] = new JsonArray(Util.Names(ExpectedTerms).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             ["verwacht_voor"] = _termsKey,
             ["modellen"] = Config.Models(),
-            ["app"] = "Notulist Les " + typeof(Lesson).Assembly.GetName().Version?.ToString(3),
+            ["app"] = "Kortom " + typeof(Lesson).Assembly.GetName().Version?.ToString(3),
         };
         lock (_lock) Util.WriteAtomic(Path.Combine(Dir, "info.json"), Util.Json(info));
     }
@@ -622,7 +622,7 @@ public class Lesson
     public static Lesson Open(string dir, bool resume = false)
     {
         var infoPath = Path.Combine(dir, "info.json");
-        if (!File.Exists(infoPath)) throw new InvalidOperationException("Geen les van Notulist Les (info.json ontbreekt): " + dir);
+        if (!File.Exists(infoPath)) throw new InvalidOperationException("Geen les van Kortom (info.json ontbreekt): " + dir);
         var info = JsonNode.Parse(File.ReadAllText(infoPath)) as JsonObject ?? new JsonObject();
         string S(string k) => info[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
         List<string> L(string k) => (info[k] as JsonArray ?? new JsonArray()).Select(x => x?.ToString() ?? "").Where(x => x != "").ToList();

@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>Een stuk lesmateriaal: kopie in &lt;les&gt;\materiaal\. <paramref name="AtSec"/>: tijdens de les toegevoegd (foto van het bord).</summary>
 public record Material(string File, string Kind, double? AtSec = null);
@@ -166,7 +166,7 @@ public static class Materials
     /// </summary>
     public static string? ToPdf(string pptx, string pdf, TimeSpan? timeout = null)
     {
-        if (Environment.GetEnvironmentVariable("NOTULIST_NO_POWERPOINT") == "1") return "uitgeschakeld (test)";
+        if (Environment.GetEnvironmentVariable("KORTOM_NO_POWERPOINT") == "1") return "uitgeschakeld (test)";
         string? err = null;
         var wasRunning = Process.GetProcessesByName("POWERPNT").Length > 0;
         var t = new Thread(() =>

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Notulist;
+namespace Kortom;
 
 public static partial class Util
 {

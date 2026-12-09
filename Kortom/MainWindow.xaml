@@ -1,9 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Window
-    x:Class="Notulist.MainWindow"
+    x:Class="Kortom.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Notulist Les">
+    Title="Kortom">
 
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -45,6 +45,10 @@
                 <Button x:Name="HelpBtn" Click="Help_Click"
                         AutomationProperties.Name="Handleiding" ToolTipService.ToolTip="Handleiding (F1)">
                     <FontIcon Glyph="&#xE897;" FontSize="16" />
+                </Button>
+                <Button x:Name="AboutBtn" Click="About_Click"
+                        AutomationProperties.Name="Over Kortom" ToolTipService.ToolTip="Over Kortom">
+                    <FontIcon Glyph="&#xE946;" FontSize="16" />
                 </Button>
             </StackPanel>
         </Grid>

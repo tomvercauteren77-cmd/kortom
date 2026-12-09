@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
-namespace Notulist;
+namespace Kortom;
 
 // Spoor van de handelingen van de gebruiker (klikken, tabbladen), zodat een fout in het logboek
 // de laatste stappen ervoor toont (Log.Step / Log.Crash). Geen ingetypte tekst.
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
     /// <summary>Na een opgevangen fout: melden in plaats van stil te sluiten.</summary>
     public void ShowError()
     {
-        try { SetStatus("⚠ Er liep iets mis (details in het logboek, Help › Waar staat wat). Notulist Les werkt verder."); }
+        try { SetStatus("⚠ Er liep iets mis (details in het logboek, Help › Waar staat wat). Kortom werkt verder."); }
         catch { /* niet nog eens falen */ }
     }
 }

@@ -1,4 +1,4 @@
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>Voertaal van de les (transcriptie) en taal van de les-samenvatting.</summary>
 public static class Language
@@ -61,7 +61,13 @@ public static class Language
     /// <summary>Regel voor de schrijftaal van de samenvatting.</summary>
     public static string WriteRule(string code) => Output(code) switch
     {
-        "Nederlands" => "Schrijf in het Nederlands.",
+        "Nederlands" when code.StartsWith("nl") => "Schrijf in het Nederlands.",
+        "Nederlands" => "Schrijf in het Nederlands, ook als de les (of een deel ervan) in het Engels of een andere taal " +
+                        "gegeven werd. Vaktermen uit die taal mag je behouden als ze in het vak zo gebruikt worden (bv. " +
+                        "\"object oriented programming\"), of geef ze dubbel: de Nederlandse term met de oorspronkelijke " +
+                        "tussen haakjes, bv. \"objectgeoriënteerd programmeren (object oriented programming)\". Doe dat zeker " +
+                        "de eerste keer dat een term voorkomt en in de tabel Kernbegrippen, zodat de leerling de termen " +
+                        "herkent die de leerkracht gebruikte. Citaten, titels en eigennamen blijven zoals ze zijn.",
         "" => "Schrijf in de taal waarin de les gegeven werd (meestal Nederlands of Engels; kijk naar de transcriptie). " +
               "Is dat niet het Nederlands, schrijf dan ook de koppen en de vaste onderdelen die hierboven in het " +
               "Nederlands staan in die taal, en ook de markeringen zoals \"(mondeling)\", \"(dia N)\" en \"(niet besproken in de les)\".",

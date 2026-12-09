@@ -1,17 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Notulist;
+namespace Kortom;
 
-/// <summary>Instellingen in %LOCALAPPDATA%\Notulist\config.json.</summary>
+/// <summary>Instellingen in %LOCALAPPDATA%\Kortom\config.json.</summary>
 public static class Config
 {
     static readonly object Lock = new();
     static JsonObject _data = new();
 
-    public static string Path { get; } = Environment.GetEnvironmentVariable("NOTULIST_CONFIG") is { Length: > 0 } p
+    public static string Path { get; } = Environment.GetEnvironmentVariable("KORTOM_CONFIG") is { Length: > 0 } p
         ? p
-        : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Notulist Les", "config.json");
+        : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kortom", "config.json");
 
     static readonly Dictionary<string, JsonNode> Defaults = new()
     {
@@ -21,12 +21,12 @@ public static class Config
         ["final_group_seconds"] = 180,
         ["final_workers"] = 4,
         ["live_workers"] = 2,
-        ["data_dir"] = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Notulist Les"),
+        ["data_dir"] = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Kortom"),
         ["mic"] = "",
         ["silence_warn_seconds"] = 60,
         ["network_wait_seconds"] = 900,
         ["language"] = "auto",
-        ["output_language"] = "",
+        ["output_language"] = "nl",
         ["subjects"] = new JsonArray(Subjects.Defaults.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray()),
         ["subject"] = "",
         ["level"] = "",
@@ -67,7 +67,7 @@ public static class Config
     }
 
     public static string DataDir =>
-        Environment.GetEnvironmentVariable("NOTULIST_DATA") is { Length: > 0 } d ? d : Str("data_dir");
+        Environment.GetEnvironmentVariable("KORTOM_DATA") is { Length: > 0 } d ? d : Str("data_dir");
 
     public static void Set(string key, JsonNode? value)
     {
@@ -130,10 +130,10 @@ public static class Keys
     public static string? Gemini => Env("GEMINI_API_KEY");
 
     /// <summary>
-    /// Met een eigen config.json (NOTULIST_CONFIG, tests) blijft een sleutel in dit proces: de echte sleutels van de
+    /// Met een eigen config.json (KORTOM_CONFIG, tests) blijft een sleutel in dit proces: de echte sleutels van de
     /// gebruiker in Windows worden dan nooit overschreven.
     /// </summary>
-    public static bool ProcessOnly => Environment.GetEnvironmentVariable("NOTULIST_CONFIG") is { Length: > 0 };
+    public static bool ProcessOnly => Environment.GetEnvironmentVariable("KORTOM_CONFIG") is { Length: > 0 };
 
     /// <summary>Sleutel bewaren (null of leeg = verwijderen) als Windows-omgevingsvariabele van deze gebruiker.</summary>
     public static void Set(string name, string? value)
@@ -154,11 +154,11 @@ public static class Log
     public static event Action<string>? Line;
     static readonly object L = new();
 
-    const long MaxSize = 5_000_000;           // daarboven wordt het logboek notulist.vorige.log
+    const long MaxSize = 5_000_000;           // daarboven wordt het logboek kortom.vorige.log
     const int MaxSteps = 40;
     static readonly Queue<string> Steps = new();
 
-    public static string FilePath => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Config.Path)!, "notulist.log");
+    public static string FilePath => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Config.Path)!, "kortom.log");
 
     public static void Write(string msg)
     {
@@ -182,7 +182,7 @@ public static class Log
     /// <summary>Begin van een sessie: datum, versie en Windows-versie (de regels zelf hebben alleen een uur).</summary>
     public static void Start(string version)
     {
-        Write($"===== Notulist Les {version} gestart op {DateTime.Now:yyyy-MM-dd}, Windows {Environment.OSVersion.Version}, " +
+        Write($"===== Kortom {version} gestart op {DateTime.Now:yyyy-MM-dd}, Windows {Environment.OSVersion.Version}, " +
               $".NET {Environment.Version}, proces {Environment.ProcessId}");
     }
 

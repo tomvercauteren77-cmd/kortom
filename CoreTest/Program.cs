@@ -1,8 +1,8 @@
 ﻿using System.Text.Json.Nodes;
-using Notulist;
+using Kortom;
 
 // Gebruik:
-//   CoreTest <testmap>                      kerntest in testmodus (NOTULIST_FAKE=1): geen echte AI-aanroepen
+//   CoreTest <testmap>                      kerntest in testmodus (KORTOM_FAKE=1): geen echte AI-aanroepen
 //   CoreTest --live <testmap> <les.wav> [materiaal...]
 //                                           echte les met Gemini (sleutel uit GEMINI_API_KEY): transcriptie en
 //                                           les-samenvatting; de samenvatting komt in <testmap>
@@ -15,11 +15,11 @@ void Check(bool ok, string what)
     Console.WriteLine((ok ? "OK   " : "FOUT ") + what);
     if (!ok) fails++;
 }
-// NOTULIST_NO_HARDWARE=1 (CI, server zonder geluidskaart): tests met een echte microfoon of afspeelapparaten overslaan
-bool hardware = Environment.GetEnvironmentVariable("NOTULIST_NO_HARDWARE") != "1";
+// KORTOM_NO_HARDWARE=1 (CI, server zonder geluidskaart): tests met een echte microfoon of afspeelapparaten overslaan
+bool hardware = Environment.GetEnvironmentVariable("KORTOM_NO_HARDWARE") != "1";
 bool Hardware(string what)
 {
-    if (!hardware) Console.WriteLine("OVER " + what + " (geen geluidsapparaten: NOTULIST_NO_HARDWARE=1)");
+    if (!hardware) Console.WriteLine("OVER " + what + " (geen geluidsapparaten: KORTOM_NO_HARDWARE=1)");
     return hardware;
 }
 var testdata = Path.Combine(AppContext.BaseDirectory, "testdata");
@@ -50,11 +50,13 @@ var tNl = Prompts.TranscribeParts(new byte[100], "Economie", "", "", "nl-BE")[0]
 Check(tAuto.Contains("Nederlands of Engels") && tAuto.Contains("vertaal niets") && tAuto.Contains("[stilte]\" schrijf je altijd"),
       "Automatisch: Nederlands of Engels, niet vertalen");
 Check(tEn.Contains("in het Engels; vertaal niets") && !tNl.Contains("Engels"), "Engelstalige les; Nederlandstalige les zonder Engels");
-Check(Language.WriteRule(Language.Auto).Contains("taal waarin de les gegeven werd") && Language.WriteRule("en").Contains("in het Engels")
-      && Language.WriteRule("nl-BE") == "Schrijf in het Nederlands.", "Samenvatting in de taal van de les");
-Config.Set("output_language", "nl");
-Check(Language.WriteRule("en") == "Schrijf in het Nederlands.", "Samenvatting altijd in het Nederlands als dat zo ingesteld is");
+Check(Language.WriteRule("en").StartsWith("Schrijf in het Nederlands, ook als de les") && Language.WriteRule("en").Contains("objectgeoriënteerd programmeren (object oriented programming)")
+      && Language.WriteRule(Language.Auto).Contains("Kernbegrippen") && Language.WriteRule("nl-BE") == "Schrijf in het Nederlands.",
+      "Standaard: samenvatting in het Nederlands, vaktermen uit een Engelse les behouden of dubbel");
 Config.Set("output_language", "");
+Check(Language.WriteRule(Language.Auto).Contains("taal waarin de les gegeven werd") && Language.WriteRule("en").StartsWith("Schrijf in het Engels"),
+      "Instelling 'Zelfde als de les': samenvatting in de taal van de les");
+Config.Set("output_language", "nl");
 Config.SetForSubject("Economics", "language", "en");
 Check(Language.ForSubject("Economics").Code == "en" && Language.ForSubject("Wiskunde").Code == Language.Auto, "Taal per vak onthouden");
 
@@ -100,7 +102,7 @@ Check(s3 != null && s3.Images.Count == 1 && s3.Images[0].Mime == "image/png" && 
 Check(slides.Last().Text.Contains("p. 54"), "Laatste dia: huiswerk");
 
 // 7. Lesmateriaal klaarzetten (testmodus, zonder PowerPoint)
-Environment.SetEnvironmentVariable("NOTULIST_NO_POWERPOINT", "1");
+Environment.SetEnvironmentVariable("KORTOM_NO_POWERPOINT", "1");
 {
     var lesDir = Path.Combine(dir, "materiaaltest");
     var mat = Path.Combine(lesDir, "materiaal");
@@ -138,7 +140,7 @@ Environment.SetEnvironmentVariable("NOTULIST_NO_POWERPOINT", "1");
 }
 
 // 8. PowerPoint → pdf (alleen als PowerPoint geïnstalleerd is)
-Environment.SetEnvironmentVariable("NOTULIST_NO_POWERPOINT", null);
+Environment.SetEnvironmentVariable("KORTOM_NO_POWERPOINT", null);
 if (Type.GetTypeFromProgID("PowerPoint.Application") is null)
     Console.WriteLine("OVER PowerPoint naar pdf (PowerPoint niet geïnstalleerd)");
 else
@@ -193,7 +195,7 @@ byte[] Noise(int sec)
     Check(reqText.Contains("Vak: Wiskunde") && reqText.Contains("Leerkracht: mevrouw Peeters") && reqText.Contains("Niveau: 3e middelbaar")
           && reqText.Contains("### Zelftest") && reqText.Contains("formule") && reqText.Contains("=== LESMATERIAAL 1: pythagoras.pptx")
           && reqText.Contains("★ formule kennen") && reqText.Contains("=== TRANSCRIPTIE VAN DE LES ===")
-          && reqText.Contains("Taal van de les: Nederlands of Engels") && reqText.Contains("Verwachte vaktermen") && reqText.Contains("taal waarin de les gegeven werd"),
+          && reqText.Contains("Taal van de les: Nederlands of Engels") && reqText.Contains("Verwachte vaktermen") && reqText.Contains("object oriented programming"),
           "Aanvraag voor de samenvatting: vak, leerkracht, niveau, vakaanwijzing, materiaal, notities en transcriptie");
     var nPdf = req.Count(p => p?["inlineData"]?["mimeType"]?.ToString() == "application/pdf");
     Check(nPdf == 1 || Type.GetTypeFromProgID("PowerPoint.Application") is null, $"PowerPoint als pdf in de aanvraag ({nPdf})");
@@ -307,7 +309,7 @@ return fails;
 // ---------------------------------------------------------------------- echte les met Gemini
 static async Task<int> Live(string dir, string wavPath, string[] materials)
 {
-    if (Gemini.Fake) { Console.WriteLine("Zet NOTULIST_FAKE uit voor --live."); return 1; }
+    if (Gemini.Fake) { Console.WriteLine("Zet KORTOM_FAKE uit voor --live."); return 1; }
     if (Keys.Gemini is null) { Console.WriteLine("Geen GEMINI_API_KEY."); return 1; }
     Directory.CreateDirectory(dir);
     // opties: --vak=… --onderwerp=… --taal=auto|nl-BE|en|… --woorden=a;b (anders de Pythagoras-les)

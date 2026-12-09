@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>Markdown en live-transcriptie tonen in een RichTextBlock.</summary>
 public static class Render

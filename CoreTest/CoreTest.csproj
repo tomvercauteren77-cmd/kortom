@@ -5,11 +5,11 @@
     <TargetFramework>net9.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>Notulist</RootNamespace>
+    <RootNamespace>Kortom</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\NotulistLes\Core\*.cs" />
-    <Compile Include="..\NotulistLes\Audio\*.cs" />
+    <Compile Include="..\Kortom\Core\*.cs" />
+    <Compile Include="..\Kortom\Audio\*.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <None Include="testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

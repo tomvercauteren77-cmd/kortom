@@ -5,4 +5,4 @@ dist/
 *.user
 *.suo
 config.json
-notulist.log
+kortom.log

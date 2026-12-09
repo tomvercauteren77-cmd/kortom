@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 
-namespace Notulist;
+namespace Kortom;
 
 public partial class App : Application
 {
@@ -20,7 +20,7 @@ public partial class App : Application
         };
         // Fout buiten de interface (achtergrondthread): kan niet meer tegengehouden worden, wel gelogd.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            Log.Crash(e.IsTerminating ? "achtergrond, Notulist sluit" : "achtergrond", e.ExceptionObject as Exception, e.ExceptionObject?.ToString());
+            Log.Crash(e.IsTerminating ? "achtergrond, Kortom sluit" : "achtergrond", e.ExceptionObject as Exception, e.ExceptionObject?.ToString());
         // Vergeten taak die faalde.
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {

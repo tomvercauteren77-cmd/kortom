@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>
 /// Schat per regel van de eindtranscriptie waar die in de opname zit, om ze te kunnen naluisteren. De transcriptie

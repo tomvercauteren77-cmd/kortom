@@ -2,7 +2,7 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>
 /// Bewaakt één kanaal (microfoon of computergeluid): wanneer kwam er laatst spraak of geluid binnen? Met een

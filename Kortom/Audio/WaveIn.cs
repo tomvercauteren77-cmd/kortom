@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>Microfoon opnemen via winmm waveIn: 16 kHz, mono, 16-bit, buffers van 100 ms. Eenmalig: één Start per object.</summary>
 public sealed class Recorder

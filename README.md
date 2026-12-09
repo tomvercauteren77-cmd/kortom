@@ -1,4 +1,7 @@
-# Notulist Les (WinUI 3)
+# Kortom (WinUI 3)
+
+> Waarom Kortom? Omdat het woord zelf al de belofte is: "kortom" is precies wat je zegt vlak voor je iets samenvat.
+> Twee uur les, en dan: kortom, dit moet je weten.
 
 Windows-app (C#, WinUI 3, .NET 9) voor leerlingen en studenten: neemt een les op, maakt er met Google Gemini een
 transcriptie van en schrijft een **les-samenvatting** om mee te studeren, als Word-document. Het lesmateriaal van de
@@ -6,9 +9,9 @@ leerkracht (PowerPoint, pdf, Word, foto's van het bord) gaat mee naar Gemini en 
 
 Gebaseerd op [Notulist](https://github.com/tomvercauteren77-cmd/notulist-winui) 2.8.5 (commit `51c47e8`), de app
 voor vergaderingen. Alles voor meerdere sprekers (stemvoorbeelden, aanwezigen, sprekernamen, computergeluid, agenda,
-acties, reeksen) en Claude is eruit gehaald: Notulist Les gebruikt alleen Gemini.
+acties, reeksen) en Claude is eruit gehaald: Kortom gebruikt alleen Gemini.
 
-- Gebruikershandleiding: `NotulistLes\Assets\Help.md` (in de app: F1 of **?**)
+- Gebruikershandleiding: `Kortom\Assets\Help.md` (in de app: F1 of **?**)
 - Installatie: `installer\LEESMIJ.txt`
 
 Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
@@ -20,7 +23,8 @@ Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
   voorbeelden bij wiskunde en wetenschappen, een tijdlijn bij geschiedenis, een woordenlijst in de doeltaal bij talen.
   Taalvakken worden in beide talen getranscribeerd.
 - **Taal van de les** per vak (`per_subject` › `language`): standaard `auto`, Nederlands of Engels, ook door elkaar;
-  de samenvatting volgt de taal van de les, tenzij `output_language` vast staat.
+  de samenvatting is standaard Nederlands (`output_language` = `nl`), met Engelse vaktermen behouden of dubbel
+  ("objectgeoriënteerd programmeren (object oriented programming)"); `""` = in de taal van de les.
 - **Vaktaal voorspellen** (`Lesson.PredictTerms`, snel model): bij de start, en opnieuw als materiaal, onderwerp of taal
   verandert, voorspelt Gemini 30 tot 80 vaktermen uit vak, onderwerp, niveau, taal en lesmateriaal (tekst van dia's,
   Word, kleine pdf's en foto's, zonder PowerPoint en zonder opladen: `Materials.TermsParts`). Die gaan als hulp mee in
@@ -28,7 +32,7 @@ Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
   (`verwachte_termen`, `verwacht_voor`).
 - **Lesmateriaal** (`Core\Materials.cs`), toe te voegen voor, tijdens of na de les; gekopieerd naar `materiaal\`:
   - PowerPoint: met PowerPoint geïnstalleerd omgezet naar pdf via COM (eigen STA-thread, met time-out; een PowerPoint
-    die de gebruiker al open had, blijft open). Zonder PowerPoint (of met `NOTULIST_NO_POWERPOINT=1`): tekst,
+    die de gebruiker al open had, blijft open). Zonder PowerPoint (of met `KORTOM_NO_POWERPOINT=1`): tekst,
     sprekersnotities en afbeeldingen per dia uit de pptx (afbeeldingen ontdubbeld, kleiner dan 8 KB overgeslagen,
     hoogstens 60). Verborgen dia's tellen niet mee.
   - Pdf en foto's gaan als bestand mee, Word en tekst als tekst. Een foto die tijdens de opname toegevoegd wordt,
@@ -54,21 +58,21 @@ verbeteren.
 
 | Wat | Waar |
 |---|---|
-| Lessen | `Documenten\Notulist Les\<jjjj-mm-dd uumm vak - onderwerp>\` |
-| Instellingen | `%LOCALAPPDATA%\Notulist Les\config.json` |
-| Logboek | `%LOCALAPPDATA%\Notulist Les\notulist.log` |
+| Lessen | `Documenten\Kortom\<jjjj-mm-dd uumm vak - onderwerp>\` |
+| Instellingen | `%LOCALAPPDATA%\Kortom\config.json` |
+| Logboek | `%LOCALAPPDATA%\Kortom\kortom.log` |
 
 Een les-map bevat `info.json` (vak, leerkracht, niveau, materiaal, status), `stukken\`, `opname.wav`,
-`transcriptie.md`, `notities.md`, `materiaal\` en de samenvatting. Notulist Les en Notulist delen geen instellingen of
+`transcriptie.md`, `notities.md`, `materiaal\` en de samenvatting. Kortom en Notulist delen geen instellingen of
 mappen.
 
 ## Bouwen
 
 ```powershell
-dotnet build NotulistLes\NotulistLes.csproj -c Debug -p:Platform=x64
+dotnet build Kortom\Kortom.csproj -c Debug -p:Platform=x64
 ```
 
-Installatiepakket (`dist\NotulistLes-<versie>-win-x64.zip`, versie uit `NotulistLes.csproj`):
+Installatiepakket (`dist\Kortom-<versie>-win-x64.zip`, versie uit `Kortom.csproj`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
@@ -80,15 +84,15 @@ Kerntest zonder venster, in testmodus (geen echte AI-aanroepen):
 
 ```powershell
 $t = "$env:TEMP\nt"; New-Item -ItemType Directory -Force $t | Out-Null
-$env:NOTULIST_FAKE = "1"; $env:NOTULIST_CONFIG = "$t\config.json"; $env:NOTULIST_DATA = "$t\data"
+$env:KORTOM_FAKE = "1"; $env:KORTOM_CONFIG = "$t\config.json"; $env:KORTOM_DATA = "$t\data"
 dotnet run --project CoreTest -c Release -- $t
 ```
 
-Met `NOTULIST_NO_HARDWARE=1` worden de tests met microfoon en luidspreker overgeslagen (zo draait CI). De test met
+Met `KORTOM_NO_HARDWARE=1` worden de tests met microfoon en luidspreker overgeslagen (zo draait CI). De test met
 PowerPoint naar pdf draait alleen als PowerPoint geïnstalleerd is. `CoreTest\testdata\pythagoras.pptx` is een kleine
 testpresentatie (5 dia's, één verborgen, met notities en een afbeelding).
 
-Echte les met Gemini (sleutel uit `GEMINI_API_KEY`, zonder `NOTULIST_FAKE`):
+Echte les met Gemini (sleutel uit `GEMINI_API_KEY`, zonder `KORTOM_FAKE`):
 
 ```powershell
 dotnet run --project CoreTest -c Release -- --live <testmap> <les.wav> CoreTest\testdata\pythagoras.pptx
@@ -99,5 +103,5 @@ eventueel `--taal=en`. De voorspelde vaktermen worden mee afgedrukt.
 
 Dat drukt de transcriptie en de les-samenvatting af en kopieert het Word-document naar de testmap.
 
-Omgevingsvariabelen voor tests: `NOTULIST_FAKE`, `NOTULIST_CONFIG`, `NOTULIST_DATA`, `NOTULIST_NO_HARDWARE`,
-`NOTULIST_NO_POWERPOINT`.
+Omgevingsvariabelen voor tests: `KORTOM_FAKE`, `KORTOM_CONFIG`, `KORTOM_DATA`, `KORTOM_NO_HARDWARE`,
+`KORTOM_NO_POWERPOINT`.

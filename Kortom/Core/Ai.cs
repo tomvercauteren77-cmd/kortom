@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace Notulist;
+namespace Kortom;
 
 public class AiException(string message, bool transient = false) : Exception(message)
 {
@@ -19,7 +19,7 @@ public class AiException(string message, bool transient = false) : Exception(mes
 public static class Gemini
 {
     static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
-    public static bool Fake => Environment.GetEnvironmentVariable("NOTULIST_FAKE") == "1";
+    public static bool Fake => Environment.GetEnvironmentVariable("KORTOM_FAKE") == "1";
     /// <summary>Alleen voor tests (testmodus): doen alsof Gemini onbereikbaar is.</summary>
     public static volatile bool FakeOffline;
 

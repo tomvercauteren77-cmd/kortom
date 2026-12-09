@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 
-namespace Notulist;
+namespace Kortom;
 
 /// <summary>Instellingen: Gemini-sleutel, vakken, opname, taal, modellen, opslagmap (knop Instellingen of Ctrl+,).</summary>
 public sealed partial class MainWindow
@@ -154,8 +154,8 @@ public sealed partial class MainWindow
             if (await picker.PickSingleFolderAsync() is { } f) dirBox.Text = f.Path;
         };
         panel.Children.Add(Row(dirBox, pick));
-        if (Environment.GetEnvironmentVariable("NOTULIST_DATA") is { Length: > 0 })
-            Hint("(Testmodus: NOTULIST_DATA gaat voor op deze map.)");
+        if (Environment.GetEnvironmentVariable("KORTOM_DATA") is { Length: > 0 })
+            Hint("(Testmodus: KORTOM_DATA gaat voor op deze map.)");
         var netWait = new NumberBox
         {
             Header = "Zonder internet de verwerking zo lang laten wachten (minuten)", Value = Math.Max(1, Config.Int("network_wait_seconds") / 60),

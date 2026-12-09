@@ -11,11 +11,11 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
 
-namespace Notulist;
+namespace Kortom;
 
 public sealed partial class MainWindow : Window
 {
-    const string FinalHint = "Na de les maakt Notulist Les een volledige transcriptie en daarna de les-samenvatting, met je lesmateriaal erin verwerkt.";
+    const string FinalHint = "Na de les maakt Kortom een volledige transcriptie en daarna de les-samenvatting, met je lesmateriaal erin verwerkt.";
     const string LivePlaceholder = "De transcriptie verschijnt hier tijdens de les, per 15 à 30 seconden.";
 
     // kleuren per thema (licht/donker), gedefinieerd in App.xaml
@@ -52,7 +52,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "notulist.ico");
+        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "kortom.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);
         AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1400, 900));
@@ -141,7 +141,7 @@ public sealed partial class MainWindow : Window
                 Content = new TextBlock
                 {
                     TextWrapping = TextWrapping.Wrap,
-                    Text = $"De opname van \"{u.Title}\" ({u.Created:dd-MM-yyyy HH:mm}) werd niet gestopt: Notulist Les of de " +
+                    Text = $"De opname van \"{u.Title}\" ({u.Created:dd-MM-yyyy HH:mm}) werd niet gestopt: Kortom of de " +
                            $"computer viel uit, of ging in slaapstand. {Util.FmtT(u.Seconds)} opname is bewaard.\n\n" +
                            "Verder opnemen: de opname loopt verder in dezelfde les.\n" +
                            "Afsluiten en verwerken: transcriptie en les-samenvatting maken van wat er is.\n" +
@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window
             try { m = Lesson.Open(u.Dir, resume: true); }
             catch (Exception e)
             {
-                await Info("Notulist Les", "Kon de les niet openen:\n" + e.Message);
+                await Info("Kortom", "Kon de les niet openen:\n" + e.Message);
                 continue;
             }
             LoadLessonIntoUi(m, resume: true);
@@ -209,13 +209,13 @@ public sealed partial class MainWindow : Window
     {
         if (_recording)
         {
-            await Info("Notulist Les", "Sluit eerst de lopende les af.");
+            await Info("Kortom", "Sluit eerst de lopende les af.");
             return;
         }
-        if (_lesson is { Busy: true } && !await Ask("Notulist Les", "De verwerking loopt nog. Toch een andere les openen?"))
+        if (_lesson is { Busy: true } && !await Ask("Kortom", "De verwerking loopt nog. Toch een andere les openen?"))
             return;
         if (_lesson != null && !_stopped && _lesson.Snapshot().Chunks.Count > 0 &&
-            !await Ask("Notulist Les", "De huidige les is nog niet verwerkt. Toch een andere openen? (Ze blijft bewaard.)"))
+            !await Ask("Kortom", "De huidige les is nog niet verwerkt. Toch een andere openen? (Ze blijft bewaard.)"))
             return;
         try
         {
@@ -225,7 +225,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception e)
         {
-            await Info("Notulist Les", "Kon de les niet openen:\n" + e.Message);
+            await Info("Kortom", "Kon de les niet openen:\n" + e.Message);
         }
     }
 
@@ -650,7 +650,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             _recorder = null;
-            await Info("Notulist Les", "Opname starten mislukt:\n" + ex.Message);
+            await Info("Kortom", "Opname starten mislukt:\n" + ex.Message);
             return;
         }
         _recording = true;
@@ -701,7 +701,7 @@ public sealed partial class MainWindow : Window
     {
         if (_lesson != null && !_stopped)
         {
-            await Info("Notulist Les", "Sluit eerst de lopende les af (Les afsluiten of Nieuwe les).");
+            await Info("Kortom", "Sluit eerst de lopende les af (Les afsluiten of Nieuwe les).");
             return;
         }
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.MusicLibrary };
@@ -730,7 +730,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            await Info("Notulist Les", "Kon het bestand niet verwerken:\n" + ex.Message);
+            await Info("Kortom", "Kon het bestand niet verwerken:\n" + ex.Message);
         }
     }
 
@@ -821,7 +821,7 @@ public sealed partial class MainWindow : Window
 
     async void New_Click(object sender, RoutedEventArgs e)
     {
-        if (_lesson is { Busy: true } && !await Ask("Notulist Les", "De verwerking loopt nog. Toch een nieuwe les beginnen?"))
+        if (_lesson is { Busy: true } && !await Ask("Kortom", "De verwerking loopt nog. Toch een nieuwe les beginnen?"))
             return;
         ResetForNewLesson();
     }
@@ -957,7 +957,7 @@ public sealed partial class MainWindow : Window
         {
             if ((now - _lastRestart).TotalSeconds > 5) RestartCapture(gap);
             warn = _recorder is null
-                ? "⚠ De microfoon is niet beschikbaar; Notulist Les probeert ze opnieuw te openen. Kies eventueel een andere microfoon."
+                ? "⚠ De microfoon is niet beschikbaar; Kortom probeert ze opnieuw te openen. Kies eventueel een andere microfoon."
                 : "⚠ De microfoon gaf geen geluid meer (slaapstand of losgekoppeld); de opname is opnieuw gestart";
         }
         else if (_micWatch.DeadFor(now) > 3 && _micWatch.Level == 0)
@@ -1104,7 +1104,7 @@ public sealed partial class MainWindow : Window
         try { m.SaveTranscript(TranscriptEdit.Text); }
         catch (Exception ex)
         {
-            await Info("Notulist Les", "Bewaren mislukt:\n" + ex.Message);
+            await Info("Kortom", "Bewaren mislukt:\n" + ex.Message);
             EditTranscriptBtn.IsChecked = true;
             return;
         }
@@ -1133,7 +1133,7 @@ public sealed partial class MainWindow : Window
         if (_recording)
         {
             args.Cancel = true;
-            if (!await Ask("Notulist Les", "De opname loopt nog. Toch afsluiten?", "Afsluiten", "Annuleren")) return;
+            if (!await Ask("Kortom", "De opname loopt nog. Toch afsluiten?", "Afsluiten", "Annuleren")) return;
         }
         _closing = true;
         _recorder?.Stop();

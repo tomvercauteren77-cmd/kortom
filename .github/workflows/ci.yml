@@ -1,5 +1,5 @@
 # Bouwen en kerntest op Windows bij elke push en pull request.
-# Tests met een echte microfoon of afspeelapparaten worden overgeslagen (NOTULIST_NO_HARDWARE=1):
+# Tests met een echte microfoon of afspeelapparaten worden overgeslagen (KORTOM_NO_HARDWARE=1):
 # die draai je lokaal met CoreTest (zie README).
 name: CI
 
@@ -34,12 +34,12 @@ jobs:
       - name: Kerntest zonder geluidsapparaten
         shell: pwsh
         env:
-          NOTULIST_FAKE: "1"
-          NOTULIST_NO_HARDWARE: "1"
+          KORTOM_FAKE: "1"
+          KORTOM_NO_HARDWARE: "1"
         run: |
           $t = Join-Path $env:RUNNER_TEMP "nt"
           New-Item -ItemType Directory -Force $t | Out-Null
-          $env:NOTULIST_CONFIG = Join-Path $t "config.json"
-          $env:NOTULIST_DATA = Join-Path $t "data"
+          $env:KORTOM_CONFIG = Join-Path $t "config.json"
+          $env:KORTOM_DATA = Join-Path $t "data"
           dotnet run --project CoreTest -c Release -- "$t"
           if ($LASTEXITCODE -ne 0) { throw "CoreTest: $LASTEXITCODE fout(en)" }
