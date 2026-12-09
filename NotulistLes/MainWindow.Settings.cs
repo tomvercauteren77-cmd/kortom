@@ -1,0 +1,219 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Storage.Pickers;
+
+namespace Notulist;
+
+/// <summary>Instellingen: Gemini-sleutel, vakken, opname, taal, modellen, opslagmap (knop Instellingen of Ctrl+,).</summary>
+public sealed partial class MainWindow
+{
+    bool _settingsOpen;
+
+    void Settings_Click(object sender, RoutedEventArgs e) => _ = ShowSettings();
+
+    static readonly string[] GeminiModels = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-pro-preview", "gemini-3-flash-preview"];
+
+    async Task ShowSettings()
+    {
+        if (_settingsOpen) return;
+        _settingsOpen = true;
+        try { await SettingsDialog(); }
+        catch (Exception ex) { Log.Write("instellingen: " + ex); }
+        finally { _settingsOpen = false; }
+    }
+
+    async Task SettingsDialog()
+    {
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var panel = new StackPanel { Spacing = 10, Width = 640 };
+
+        void Section(string t) =>
+            panel.Children.Add(new TextBlock { Text = t, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], Margin = new Thickness(0, 14, 0, 0) });
+        void Hint(string t) =>
+            panel.Children.Add(new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap, Foreground = secondary, FontSize = 13 });
+        static StackPanel Row(params UIElement[] items)
+        {
+            var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            foreach (var i in items) r.Children.Add(i);
+            return r;
+        }
+
+        // ---------------------------------------------------------------- Gemini-sleutel
+        Section("Gemini API-sleutel");
+        Hint("Bewaard als Windows-omgevingsvariabele van deze gebruiker (GEMINI_API_KEY, dezelfde als Notulist), niet in een bestand. " +
+             "Een bewaarde sleutel wordt nooit getoond; typ een nieuwe om hem te vervangen." +
+             (Keys.ProcessOnly ? " (Testmodus: de sleutel blijft alleen in dit proces.)" : ""));
+        string? newKey = null;
+        bool keyChanged = false;
+        var box = new PasswordBox { Header = "Sleutel", Width = 380, PlaceholderText = "plak hier een nieuwe sleutel" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "Key_GEMINI_API_KEY");
+        var state = new TextBlock { Foreground = secondary, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        void ShowState() => state.Text = keyChanged
+            ? (newKey is null ? "wordt verwijderd bij Bewaren" : "nieuwe sleutel, wordt bewaard bij Bewaren")
+            : "Huidige sleutel: " + Keys.Describe(Keys.Gemini);
+        var test = new Button { Content = "Testen", VerticalAlignment = VerticalAlignment.Bottom };
+        var del = new Button { Content = "Verwijderen", VerticalAlignment = VerticalAlignment.Bottom };
+        box.PasswordChanged += (_, _) =>
+        {
+            keyChanged = box.Password.Trim() != "";
+            newKey = keyChanged ? box.Password.Trim() : null;
+            ShowState();
+        };
+        test.Click += async (_, _) =>
+        {
+            var key = box.Password.Trim() is { Length: > 0 } typed ? typed : Keys.Gemini;
+            if (key is null) { state.Text = "Geen sleutel om te testen."; return; }
+            test.IsEnabled = false;
+            state.Text = "Testen…";
+            var err = await Gemini.CheckKey(key);
+            state.Text = err is null ? "✓ De sleutel werkt." : "⚠ " + err;
+            test.IsEnabled = true;
+        };
+        del.Click += (_, _) =>
+        {
+            box.Password = "";
+            keyChanged = true;
+            newKey = null;
+            ShowState();
+        };
+        panel.Children.Add(Row(box, test, del));
+        panel.Children.Add(Row(state, new HyperlinkButton
+        {
+            Content = "Sleutel aanmaken", NavigateUri = new Uri("https://aistudio.google.com/apikey"), Padding = new Thickness(0),
+        }));
+        ShowState();
+        Hint("Zet facturering aan op het Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te verbeteren.");
+
+        // ---------------------------------------------------------------- vakken
+        Section("Vakken");
+        var subjects = new TextBox
+        {
+            Header = "Eén vak per regel (de keuzelijst bovenaan)", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            Height = 160, Width = 380, Text = string.Join("\r", Subjects.List()),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(subjects, "SetSubjects");
+        var resetSubjects = new Button { Content = "Standaardlijst", VerticalAlignment = VerticalAlignment.Bottom };
+        resetSubjects.Click += (_, _) => subjects.Text = string.Join("\r", Subjects.Defaults);
+        panel.Children.Add(Row(subjects, resetSubjects));
+        Hint("Voor bekende vakken (wiskunde, wetenschappen, talen, geschiedenis …) past de samenvatting zich aan: formules en " +
+             "stappenplannen, woordenlijsten, een tijdlijn. Een vak dat je bovenaan intypt, komt vanzelf in de lijst.");
+
+        // ---------------------------------------------------------------- opname
+        Section("Opname");
+        var mics = _devices.Select(d => d.Name).ToList();
+        var micBox = new ComboBox { Header = "Voorkeursmicrofoon", ItemsSource = mics, Width = 380, IsEnabled = !_recording };
+        micBox.SelectedIndex = Math.Max(0, mics.IndexOf(Config.Str("mic")));
+        panel.Children.Add(micBox);
+        if (_recording) Hint("De microfoon kies je na de opname.");
+        var silence = new NumberBox
+        {
+            Header = "Waarschuwen als het zo lang stil blijft (seconden)", Value = Math.Max(20, Config.Int("silence_warn_seconds")),
+            Minimum = 20, Maximum = 900, SmallChange = 10, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 380,
+        };
+        panel.Children.Add(silence);
+        Hint("Tip: leg de laptop zo dicht mogelijk bij de leerkracht, of gebruik een externe microfoon. Vraag altijd eerst of je de les mag opnemen.");
+
+        // ---------------------------------------------------------------- taal
+        Section("Taal");
+        var langBox = new ComboBox { Header = "Voertaal van de les", Width = 380, DisplayMemberPath = "Label", ItemsSource = Language.Spoken };
+        langBox.SelectedItem = Language.Lesson;
+        panel.Children.Add(langBox);
+        var outBox = new ComboBox { Header = "Taal van de les-samenvatting", Width = 380, DisplayMemberPath = "Label", ItemsSource = Language.Written };
+        outBox.SelectedItem = Language.Written.FirstOrDefault(o => o.Code == Config.Str("output_language")) ?? Language.Written[0];
+        panel.Children.Add(outBox);
+        Hint("In een taalles (Frans, Engels, Duits …) worden de talen vanzelf door elkaar getranscribeerd; er wordt niets vertaald.");
+
+        // ---------------------------------------------------------------- modellen
+        Section("Gemini-modellen");
+        ComboBox Model(string header, string key)
+        {
+            var cur = Config.Str(key);
+            var c = new ComboBox { Header = header, IsEditable = true, Width = 300, ItemsSource = GeminiModels.Contains(cur) ? GeminiModels : GeminiModels.Prepend(cur).ToArray() };
+            c.SelectedItem = cur;
+            return c;
+        }
+        var finalModel = Model("Eindtranscriptie", "final_model");
+        var summaryModel = Model("Les-samenvatting", "summary_model");
+        panel.Children.Add(Row(finalModel, summaryModel));
+        var liveModel = Model("Live-transcriptie", "live_model");
+        panel.Children.Add(liveModel);
+        Hint("Een model dat niet in de lijst staat, kun je zelf intypen.");
+
+        // ---------------------------------------------------------------- opslag en netwerk
+        Section("Opslag en netwerk");
+        var dirBox = new TextBox { Header = "Map voor de lessen", Text = Config.Str("data_dir"), Width = 450 };
+        var pick = new Button { Content = "Kies…", VerticalAlignment = VerticalAlignment.Bottom };
+        pick.Click += async (_, _) =>
+        {
+            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            if (await picker.PickSingleFolderAsync() is { } f) dirBox.Text = f.Path;
+        };
+        panel.Children.Add(Row(dirBox, pick));
+        if (Environment.GetEnvironmentVariable("NOTULIST_DATA") is { Length: > 0 })
+            Hint("(Testmodus: NOTULIST_DATA gaat voor op deze map.)");
+        var netWait = new NumberBox
+        {
+            Header = "Zonder internet de verwerking zo lang laten wachten (minuten)", Value = Math.Max(1, Config.Int("network_wait_seconds") / 60),
+            Minimum = 1, Maximum = 240, SmallChange = 5, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 380,
+        };
+        panel.Children.Add(netWait);
+
+        var cfg = new HyperlinkButton { Content = "Instellingenbestand openen (config.json)", Padding = new Thickness(0), Margin = new Thickness(0, 14, 0, 0) };
+        cfg.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(Config.Path) { UseShellExecute = true }); } catch { } };
+        panel.Children.Add(cfg);
+
+        foreach (var c in panel.Children.OfType<FrameworkElement>().Where(c => c is TextBox or NumberBox or ComboBox or PasswordBox))
+            c.HorizontalAlignment = HorizontalAlignment.Left;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = "Instellingen",
+            Content = new ScrollViewer { Content = panel, MaxHeight = Math.Max(400, Root.ActualHeight - 220), Padding = new Thickness(0, 0, 16, 0) },
+            PrimaryButtonText = "Bewaren", CloseButtonText = "Annuleren", DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        // ---------------------------------------------------------------- bewaren
+        var changed = new List<string>();
+        if (keyChanged)
+        {
+            Keys.Set("GEMINI_API_KEY", newKey);
+            changed.Add("Gemini-sleutel");
+        }
+        void SetIf(string key, JsonNode value, string label)
+        {
+            if (Config.Node(key)?.ToJsonString() == value.ToJsonString()) return;
+            Config.Set(key, value);
+            changed.Add(label);
+        }
+        var subjList = Util.Names(subjects.Text).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (subjList.Count > 0) SetIf("subjects", new JsonArray(subjList.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray()), "vakken");
+        if (micBox.SelectedItem is string mic) SetIf("mic", mic, "microfoon");
+        if (!double.IsNaN(silence.Value)) SetIf("silence_warn_seconds", (int)Math.Clamp(silence.Value, 20, 900), "stiltewaarschuwing");
+        if (langBox.SelectedItem is Language.Option lo) SetIf("language", lo.Code, "voertaal");
+        if (outBox.SelectedItem is Language.Option wo) SetIf("output_language", wo.Code, "schrijftaal");
+        string Text(ComboBox c) => (c.Text is { Length: > 0 } t ? t : c.SelectedItem as string ?? "").Trim();
+        if (Text(finalModel) is { Length: > 0 } fm) SetIf("final_model", fm, "model eindtranscriptie");
+        if (Text(summaryModel) is { Length: > 0 } sm) SetIf("summary_model", sm, "model samenvatting");
+        if (Text(liveModel) is { Length: > 0 } lm) SetIf("live_model", lm, "model live");
+        if (dirBox.Text.Trim() is { Length: > 0 } dir) SetIf("data_dir", dir, "map");
+        if (!double.IsNaN(netWait.Value)) SetIf("network_wait_seconds", (int)Math.Clamp(netWait.Value, 1, 240) * 60, "wachttijd netwerk");
+
+        if (!_recording) LoadDevices();
+        if (changed.Contains("vakken"))
+        {
+            var cur = SubjectText();
+            var was = _loading;
+            _loading = true;
+            SubjectBox.ItemsSource = Subjects.List();
+            SetSubjectText(cur);
+            _loading = was;
+        }
+        SetStatus(changed.Count == 0 ? "Instellingen: niets gewijzigd" : "✓ Instellingen bewaard: " + string.Join(", ", changed));
+    }
+}

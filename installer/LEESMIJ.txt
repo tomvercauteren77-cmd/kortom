@@ -1,0 +1,39 @@
+Notulist Les: installatie
+=========================
+
+Notulist Les neemt een les op, maakt er een transcriptie van en schrijft een les-samenvatting om te studeren,
+met het lesmateriaal van de leerkracht (PowerPoint, pdf, Word, foto's van het bord) erin verwerkt.
+Alles gebeurt met Google Gemini.
+
+1. Pak deze zip uit (rechtsklik > Alles uitpakken).
+2. Dubbelklik install.cmd.
+   - Notulist Les komt in %LOCALAPPDATA%\Programs\Notulist Les, met een snelkoppeling op het bureaublad en in
+     het Startmenu. Er zijn geen beheerdersrechten nodig.
+   - Je wordt gevraagd naar je Gemini API-sleutel (https://aistudio.google.com/apikey). Zet facturering aan op
+     dat Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te
+     verbeteren. Gebruik je ook Notulist, dan is de sleutel al ingesteld.
+3. Start Notulist Les via de snelkoppeling.
+
+Zo werkt het
+- Kies bovenaan het vak en typ het onderwerp. Per vak onthoudt Notulist Les de leerkracht en de vaktermen.
+- Voeg het lesmateriaal toe (knop Toevoegen of sleep de bestanden in het vak Lesmateriaal). Dat kan voor, tijdens
+  of na de les. Met PowerPoint op de laptop worden de dia's als pdf doorgegeven, zodat ook grafieken, schema's en
+  formules meetellen; zonder PowerPoint gaan de tekst, de sprekersnotities en de afbeeldingen per dia mee.
+- Klik Les opnemen. Leg de laptop zo dicht mogelijk bij de leerkracht.
+- Tijdens de les: F8 of de knop ★ Belangrijk zet een ster met het tijdstip in je notities. De samenvatting legt
+  daar de nadruk op.
+- Klik Les afsluiten: Notulist Les maakt de transcriptie en daarna de les-samenvatting (ook als Word-document):
+  kern, leerdoelen, lesinhoud met verwijzingen naar de dia's, kernbegrippen, voorbeelden, wat de leerkracht
+  benadrukte, taken en toetsen, vragen uit de klas en een zelftest met antwoorden.
+
+Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
+
+Bijwerken: pak een nieuwere versie uit en dubbelklik opnieuw install.cmd. Je instellingen blijven behouden.
+Verwijderen: dubbelklik uninstall.cmd (ook in de installatiemap). Je lessen blijven staan.
+
+Waar staat wat
+- Lessen:        Documenten\Notulist Les\<datum tijd vak - onderwerp>\  (Lessamenvatting als Word, transcriptie,
+                 notities, materiaal\, opname, info.json)
+- Instellingen:  %LOCALAPPDATA%\Notulist Les\config.json
+- Logboek:       %LOCALAPPDATA%\Notulist Les\notulist.log
+- Sleutel:       Windows-omgevingsvariabele GEMINI_API_KEY (voor deze gebruiker)

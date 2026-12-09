@@ -1,0 +1,670 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Notulist;
+
+public class Chunk
+{
+    public int Seq;
+    public double Start, Dur;
+    public bool Silent;
+    public string Status = "wachtrij";       // stil | wachtrij | bezig | klaar | fout
+    public string Text = "";
+    public string? Error;
+    public int Tries;                         // pogingen bij netwerkfouten
+    public Chunk Copy() => (Chunk)MemberwiseClone();
+}
+
+public record FinalState(string Status, string Progress, string? Error);   // idle | bezig | klaar | fout
+
+/// <param name="NetDown">sinds wanneer Gemini onbereikbaar is (stukken wachten), of null</param>
+public record Snapshot(int Version, List<Chunk> Chunks, FinalState Final, int Pending, DateTime? NetDown);
+
+/// <summary>
+/// Eén les: live stukken, eindtranscriptie, lesmateriaal en les-samenvatting. Alles in één map, en alles wat nodig is
+/// om na een crash verder te gaan staat op schijf (stukken\*.wav + *.json, info.json met status "opname").
+/// </summary>
+public class Lesson
+{
+    public const string SummaryKind = "lessamenvatting";
+
+    public string Title { get; private set; } = "";
+    public DateTime Created { get; private set; }
+    public string Dir { get; private set; } = "";
+    public string Subject { get; set; } = "";
+    public string Teacher { get; set; } = "";
+    public string Level { get; set; } = "";
+    public string Glossary { get; set; } = "";
+    public string Notes { get; private set; } = "";
+    public Dictionary<string, string> Outputs { get; } = new();   // soort -> pad
+    /// <summary>"opname" zolang er opgenomen wordt (of na een crash), daarna "gestopt".</summary>
+    public string State { get; private set; } = "opname";
+
+    /// <summary>Wachttijd tussen pogingen als Gemini onbereikbaar is (tests zetten dit korter).</summary>
+    public static TimeSpan NetRetryDelay = TimeSpan.FromSeconds(30);
+
+    readonly List<Material> _materials = new();
+    readonly SortedDictionary<int, Chunk> _chunks = new();
+    readonly BlockingCollection<int> _queue = new();
+    readonly object _lock = new();
+    int _version;
+    DateTime? _netDown;
+    FinalState _final = new("idle", "", null);
+
+    Lesson() { }
+
+    public Lesson(string title, string subject, string teacher, string level, string glossary)
+    {
+        Created = DateTime.Now;
+        Subject = subject.Trim();
+        Teacher = teacher.Trim();
+        Level = level.Trim();
+        Glossary = glossary;
+        Title = title.Trim() != "" ? title.Trim()
+              : Subject != "" ? $"{Subject} {Created:d MMMM yyyy}" : $"Les {Created:dd-MM-yyyy HH:mm}";
+        var name = Util.Slug(Subject != "" && !Title.StartsWith(Subject, StringComparison.OrdinalIgnoreCase) ? $"{Subject} - {Title}" : Title);
+        var baseDir = Path.Combine(Config.DataDir, $"{Created:yyyy-MM-dd HHmm} {(name != "" ? name : "les")}");
+        Dir = baseDir;
+        for (int n = 2; Directory.Exists(Dir); n++) Dir = $"{baseDir} ({n})";
+        Directory.CreateDirectory(Path.Combine(Dir, "stukken"));
+        Directory.CreateDirectory(MaterialDir);
+        StartWorkers();
+        SaveInfo();
+    }
+
+    void StartWorkers()
+    {
+        for (int i = 0; i < Math.Max(1, Config.Int("live_workers")); i++)
+            new Thread(LiveWorker) { IsBackground = true, Name = "live" }.Start();
+    }
+
+    string ChunkPath(int seq) => Path.Combine(Dir, "stukken", $"{seq:00000}.wav");
+    public string MaterialDir => Path.Combine(Dir, "materiaal");
+
+    // ------------------------------------------------------------------ opslag
+    public void SaveInfo()
+    {
+        JsonArray mats;
+        lock (_lock)
+            mats = new JsonArray(_materials.Select(m => (JsonNode)new JsonObject
+            {
+                ["bestand"] = m.File, ["soort"] = m.Kind, ["tijd"] = m.AtSec is double t ? Math.Round(t, 1) : null,
+            }).ToArray());
+        var info = new JsonObject
+        {
+            ["titel"] = Title,
+            ["vak"] = Subject,
+            ["leerkracht"] = Teacher,
+            ["niveau"] = Level,
+            ["aangemaakt"] = Created.ToString("s"),
+            ["status"] = State,
+            ["woordenlijst"] = new JsonArray(Util.Names(Glossary).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            ["materiaal"] = mats,
+            ["modellen"] = Config.Models(),
+            ["app"] = "Notulist Les " + typeof(Lesson).Assembly.GetName().Version?.ToString(3),
+        };
+        lock (_lock) Util.WriteAtomic(Path.Combine(Dir, "info.json"), Util.Json(info));
+    }
+
+    public void SetDetails(string title, string subject, string teacher, string level, string glossary)
+    {
+        if (title.Trim() != "") Title = title.Trim();
+        Subject = subject.Trim();
+        Teacher = teacher.Trim();
+        Level = level.Trim();
+        Glossary = glossary;
+        SaveInfo();
+    }
+
+    public void SetNotes(string text)
+    {
+        if (text == Notes) return;
+        Notes = text;
+        Util.WriteAtomic(Path.Combine(Dir, "notities.md"), text);
+    }
+
+    /// <summary>De opname is gestopt: na een herstart niet meer voorstellen om verder te gaan.</summary>
+    public void MarkStopped()
+    {
+        State = "gestopt";
+        SaveInfo();
+    }
+
+    // ------------------------------------------------------------------ lesmateriaal
+    public List<Material> GetMaterials()
+    {
+        lock (_lock) return _materials.ToList();
+    }
+
+    /// <summary>Een bestand kopiëren naar de map materiaal; <paramref name="atSec"/>: tijdens de opname toegevoegd.</summary>
+    public Material AddMaterial(string path, double? atSec = null)
+    {
+        var name = Path.GetFileName(path);
+        var dest = Path.Combine(MaterialDir, name);
+        for (int n = 2; File.Exists(dest); n++)
+            dest = Path.Combine(MaterialDir, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+        Directory.CreateDirectory(MaterialDir);
+        File.Copy(path, dest);
+        var m = new Material(Path.GetFileName(dest), Materials.KindOf(dest), atSec);
+        lock (_lock)
+        {
+            _materials.Add(m);
+            _version++;
+        }
+        SaveInfo();
+        Log.Write($"lesmateriaal toegevoegd: {m.File} ({m.Kind})");
+        return m;
+    }
+
+    public void RemoveMaterial(string file)
+    {
+        lock (_lock)
+        {
+            _materials.RemoveAll(m => m.File == file);
+            _version++;
+        }
+        foreach (var p in new[] { Path.Combine(MaterialDir, file), Path.Combine(MaterialDir, file + ".pdf") })
+            try { if (File.Exists(p)) File.Delete(p); } catch (Exception e) { Log.Write($"materiaal weghalen: {e.Message}"); }
+        SaveInfo();
+    }
+
+    // ------------------------------------------------------------------ live
+    void SaveChunk(Chunk c)
+    {
+        var j = new JsonObject
+        {
+            ["start"] = Math.Round(c.Start, 2), ["duur"] = Math.Round(c.Dur, 2), ["stil"] = c.Silent,
+            ["status"] = c.Status, ["tekst"] = c.Text, ["fout"] = c.Error,
+        };
+        try { Util.WriteAtomic(Path.ChangeExtension(ChunkPath(c.Seq), ".json"), Util.Json(j)); }
+        catch (Exception e) { Log.Write($"stuk #{c.Seq} bewaren: {e.Message}"); }
+    }
+
+    /// <summary>Handtekening van <see cref="Chunker"/>; het kanaal (laatste argument) wordt niet gebruikt.</summary>
+    public void AddChunk(int seq, double start, byte[] pcm, bool silent, string? _ = null)
+    {
+        File.WriteAllBytes(ChunkPath(seq), Util.WavBytes(pcm));
+        var c = new Chunk
+        {
+            Seq = seq, Start = start, Dur = pcm.Length / 2.0 / Util.SR, Silent = silent,
+            Status = silent ? "stil" : "wachtrij",
+        };
+        lock (_lock)
+        {
+            _chunks[seq] = c;
+            _version++;
+            SaveChunk(c);
+        }
+        if (!silent) _queue.Add(seq);
+    }
+
+    /// <summary>Volgend volgnummer en de opgenomen tijd (in monsters), om na een herstel verder te knippen.</summary>
+    public (int NextSeq, int Samples) Position()
+    {
+        lock (_lock)
+        {
+            if (_chunks.Count == 0) return (0, 0);
+            var last = _chunks.Values.Last();
+            return (last.Seq + 1, (int)Math.Round((last.Start + last.Dur) * Util.SR));
+        }
+    }
+
+    public void Retry(int seq)
+    {
+        lock (_lock)
+        {
+            if (!_chunks.TryGetValue(seq, out var c) || c.Status != "fout") return;
+            c.Status = "wachtrij";
+            c.Error = null;
+            c.Tries = 0;
+            _version++;
+        }
+        _queue.Add(seq);
+    }
+
+    string Context(int seq)
+    {
+        lock (_lock)
+        {
+            var s = string.Join(" ", _chunks.Where(kv => kv.Key < seq && kv.Value.Text != "").Select(kv => kv.Value.Text));
+            return s.Length > 400 ? s[^400..] : s;
+        }
+    }
+
+    static string Clean(string text, string glossary) =>
+        Util.ApplyGlossary(Util.CleanTranscript(text, Array.Empty<string>()), glossary);
+
+    void LiveWorker()
+    {
+        foreach (var seq in _queue.GetConsumingEnumerable())
+        {
+            Chunk? c;
+            lock (_lock)
+            {
+                if (!_chunks.TryGetValue(seq, out c) || c.Status is "klaar" or "bezig" or "stil") continue;
+                c.Status = "bezig";
+                _version++;
+            }
+            try
+            {
+                var wav = Util.WavBytes(Util.Normalize(Util.ReadPcmFile(ChunkPath(seq))));
+                var t0 = DateTime.Now;
+                var text = Gemini.Generate(Config.Str("live_model"), Prompts.TranscribeParts(wav, Subject, Glossary, Context(seq)),
+                    thinking: 0, timeoutSec: 45, maxTokens: 1024, attempts: 2).GetAwaiter().GetResult();
+                lock (_lock)
+                {
+                    c.Text = Clean(text, Glossary);
+                    c.Status = "klaar";
+                    c.Error = null;
+                    _netDown = null;
+                    _version++;
+                    SaveChunk(c);
+                }
+                Log.Write($"live #{seq} ({c.Dur:0} s) in {(DateTime.Now - t0).TotalSeconds:0.0} s");
+                WriteLive();
+            }
+            catch (Exception e) when (AiException.IsTransient(e))
+            {
+                // netwerk weg of Gemini overbelast: het stuk blijft in de wachtrij en wordt later opnieuw geprobeerd
+                int tries;
+                lock (_lock)
+                {
+                    c.Status = "wachtrij";
+                    c.Error = "wacht op netwerk";
+                    tries = ++c.Tries;
+                    _netDown ??= DateTime.Now;
+                    _version++;
+                    SaveChunk(c);
+                }
+                var wait = TimeSpan.FromTicks(Math.Min(NetRetryDelay.Ticks * 2, NetRetryDelay.Ticks / 6 * Math.Min(tries, 12)));
+                Log.Write($"live #{seq}: {e.Message} - nieuwe poging over {wait.TotalSeconds:0} s");
+                Task.Delay(wait).ContinueWith(_ => { try { _queue.Add(seq); } catch { } });
+            }
+            catch (Exception e)
+            {
+                lock (_lock)
+                {
+                    c.Status = "fout";
+                    c.Error = e.Message.Length > 200 ? e.Message[..200] : e.Message;
+                    _version++;
+                    SaveChunk(c);
+                }
+                Log.Write($"live #{seq} FOUT: {e.Message}");
+            }
+        }
+    }
+
+    void WriteLive()
+    {
+        List<Chunk> items;
+        lock (_lock) items = _chunks.Values.Select(c => c.Copy()).ToList();
+        var sb = new StringBuilder($"# {Title}: live transcriptie\n\n");
+        foreach (var c in items.Where(c => c.Text != ""))
+            sb.Append($"**[{Util.FmtT(c.Start)}]**\n\n{c.Text}\n\n");
+        lock (_lock) File.WriteAllText(Path.Combine(Dir, "live.md"), sb.ToString());
+    }
+
+    // ------------------------------------------------------------------ audio terugluisteren
+    /// <summary>PCM (16 kHz mono) vanaf <paramref name="t"/> seconden in de opname, hoogstens <paramref name="seconds"/> lang.</summary>
+    public byte[] AudioAt(double t, double seconds)
+    {
+        List<Chunk> items;
+        lock (_lock) items = _chunks.Values.Select(c => c.Copy()).ToList();
+        using var ms = new MemoryStream();
+        foreach (var c in items.OrderBy(c => c.Start))
+        {
+            if (c.Start + c.Dur <= t) continue;
+            if (c.Start >= t + seconds) break;
+            byte[] pcm;
+            try { pcm = Util.ReadPcmFile(ChunkPath(c.Seq)); }
+            catch { continue; }
+            int from = Math.Max(0, (int)((t - c.Start) * Util.SR)) * 2;
+            int to = Math.Min(pcm.Length, (int)((t + seconds - c.Start) * Util.SR) * 2);
+            if (to > from) ms.Write(pcm, from, to - from);
+        }
+        return ms.ToArray();
+    }
+
+    // ------------------------------------------------------------------ eindtranscriptie en samenvatting
+    void Progress(string status, string msg = "", string? error = null)
+    {
+        lock (_lock)
+        {
+            _final = new FinalState(status, msg, error);
+            _version++;
+        }
+        if (msg != "") Log.Write("eind: " + msg);
+    }
+
+    public bool Busy
+    {
+        get { lock (_lock) return _final.Status == "bezig"; }
+    }
+
+    /// <summary>Opnieuw proberen zolang Gemini onbereikbaar is, tot network_wait_seconds (standaard 15 min).</summary>
+    async Task<T> WithNetRetry<T>(Func<Task<T>> f, string what)
+    {
+        DateTime? first = null;
+        while (true)
+        {
+            try
+            {
+                var r = await f();
+                lock (_lock) _netDown = null;
+                return r;
+            }
+            catch (Exception e) when (AiException.IsTransient(e))
+            {
+                first ??= DateTime.Now;
+                lock (_lock)
+                {
+                    _netDown ??= DateTime.Now;
+                    _version++;
+                }
+                if ((DateTime.Now - first.Value).TotalSeconds > Config.Int("network_wait_seconds")) throw;
+                Log.Write($"{what}: {e.Message} - wachten op netwerk");
+                Progress("bezig", $"{what}: geen verbinding met Gemini; nieuwe poging over {NetRetryDelay.TotalSeconds:0} s…");
+                await Task.Delay(NetRetryDelay);
+            }
+        }
+    }
+
+    /// <summary>Eindtranscriptie maken (als die er nog niet is) en daarna, als <paramref name="summary"/>, de les-samenvatting.</summary>
+    public void Finalize(bool summary = true)
+    {
+        lock (_lock)
+        {
+            if (_final.Status == "bezig") return;
+            _final = new FinalState("bezig", "Voorbereiden…", null);
+            _version++;
+        }
+        if (State == "opname") MarkStopped();
+        Task.Run(async () =>
+        {
+            try
+            {
+                if (!File.Exists(TranscriptPath)) await FinalTranscript();
+                if (summary) await MakeSummary();
+                Progress("klaar", "Klaar");
+            }
+            catch (Exception e)
+            {
+                Log.Write("eind FOUT: " + e);
+                Progress("fout", "", e.Message.Length > 400 ? e.Message[..400] : e.Message);
+            }
+        });
+    }
+
+    async Task FinalTranscript()
+    {
+        List<Chunk> items;
+        lock (_lock) items = _chunks.Values.Select(c => c.Copy()).ToList();
+        if (items.Count == 0) throw new InvalidOperationException("Er is geen audio opgenomen.");
+        using (var all = new MemoryStream())
+        {
+            foreach (var c in items) all.Write(Util.ReadPcmFile(ChunkPath(c.Seq)));
+            File.WriteAllBytes(Path.Combine(Dir, "opname.wav"), Util.WavBytes(all.ToArray()));
+        }
+        var groups = new List<List<Chunk>>();
+        var cur = new List<Chunk>();
+        double dur = 0;
+        foreach (var c in items.Where(c => !c.Silent))
+        {
+            cur.Add(c);
+            dur += c.Dur;
+            if (dur >= Config.Int("final_group_seconds"))
+            {
+                groups.Add(cur);
+                cur = new();
+                dur = 0;
+            }
+        }
+        if (cur.Count > 0) groups.Add(cur);
+        int done = 0;
+        Progress("bezig", $"Transcriptie: 0/{groups.Count} delen");
+        using var gate = new SemaphoreSlim(Math.Max(1, Config.Int("final_workers")));
+
+        async Task<(double Start, string Text, bool Live)> Run(List<Chunk> g)
+        {
+            await gate.WaitAsync();
+            try
+            {
+                using var ms = new MemoryStream();
+                foreach (var c in g) ms.Write(Util.ReadPcmFile(ChunkPath(c.Seq)));
+                var wav = Util.WavBytes(Util.Normalize(ms.ToArray()));
+                string txt;
+                bool live = false;
+                try
+                {
+                    txt = await WithNetRetry(() => Gemini.Generate(Config.Str("final_model"),
+                        Prompts.TranscribeParts(wav, Subject, Glossary), thinking: 1024, timeoutSec: 300, maxTokens: 32000), "Transcriptie");
+                    txt = Clean(txt, Glossary);
+                }
+                catch (Exception e)
+                {
+                    Log.Write("eindtranscriptie: deel mislukt, live-tekst gebruikt: " + e.Message);
+                    txt = string.Join("\n", g.Where(c => c.Text != "").Select(c => c.Text));
+                    live = true;
+                }
+                Progress("bezig", $"Transcriptie: {Interlocked.Increment(ref done)}/{groups.Count} delen");
+                return (g[0].Start, txt, live);
+            }
+            finally { gate.Release(); }
+        }
+
+        var parts = await Task.WhenAll(groups.Select(Run));
+        var md = new StringBuilder($"# {Title}: transcriptie\n\n");
+        md.Append($"*{Created:dd-MM-yyyy HH:mm}{(Subject != "" ? " · " + Subject : "")}{(Teacher != "" ? " · " + Teacher : "")}*\n\n");
+        var fb = parts.Count(x => x.Live);
+        if (fb > 0) md.Append($"> {fb} van {parts.Length} delen konden niet opnieuw verwerkt worden; daar staat de live-tekst.\n\n");
+        foreach (var (start, txt, live) in parts)
+        {
+            md.Append($"**[{Util.FmtT(start)}]**{(live ? "  *(live-tekst)*" : "")}\n\n");
+            md.Append(string.Join("\n\n", txt.Split('\n').Where(l => l.Trim() != "")) + "\n\n");
+        }
+        File.WriteAllText(TranscriptPath, md.ToString());
+        Outputs["transcriptie"] = TranscriptPath;
+    }
+
+    public string TranscriptPath => Path.Combine(Dir, "transcriptie.md");
+
+    public string TranscriptMarkdown() => File.Exists(TranscriptPath) ? File.ReadAllText(TranscriptPath) : "";
+
+    /// <summary>De transcriptie zonder titel en kanttekeningen, maar met de tijdkoppen.</summary>
+    public string TranscriptText()
+    {
+        if (!File.Exists(TranscriptPath)) return "";
+        return string.Join("\n", File.ReadAllLines(TranscriptPath).Where(l => !Regex.IsMatch(l, @"^\s*(#|\*[^*]|>)")));
+    }
+
+    /// <summary>Handmatig verbeterde transcriptie bewaren (de vorige versie blijft als transcriptie.vorige.md).</summary>
+    public void SaveTranscript(string md)
+    {
+        md = md.Replace("\r\n", "\n").Replace('\r', '\n');
+        if (File.Exists(TranscriptPath)) File.Copy(TranscriptPath, Path.Combine(Dir, "transcriptie.vorige.md"), true);
+        Util.WriteAtomic(TranscriptPath, md);
+        Outputs["transcriptie"] = TranscriptPath;
+        Log.Write("transcriptie handmatig aangepast");
+    }
+
+    /// <summary>De eindtranscriptie opnieuw laten maken (bv. na het aanpassen van de woordenlijst).</summary>
+    public void RedoTranscript()
+    {
+        if (Busy) return;
+        if (File.Exists(TranscriptPath)) File.Move(TranscriptPath, Path.Combine(Dir, "transcriptie.vorige.md"), true);
+        Outputs.Remove("transcriptie");
+        Finalize(summary: false);
+    }
+
+    public string SummaryPath => Path.Combine(Dir, SummaryKind + ".md");
+
+    /// <summary>De volledige aanvraag voor de samenvatting: opdracht, lesmateriaal, notities en transcriptie.</summary>
+    public async Task<JsonArray> SummaryRequest(Action<string>? progress = null)
+    {
+        var (matParts, list) = await Materials.Prepare(Dir, GetMaterials(), progress);
+        var parts = new JsonArray(Gemini.Text(Prompts.Summary(this, list)));
+        foreach (var p in matParts) parts.Add(p!.DeepClone());
+        parts.Add(Gemini.Text($"=== EIGEN NOTITIES VAN DE LEERLING ===\n{Prompts.Notes(this)}\n\n=== TRANSCRIPTIE VAN DE LES ===\n{TranscriptText()}"));
+        return parts;
+    }
+
+    async Task MakeSummary()
+    {
+        Progress("bezig", "Lesmateriaal klaarzetten…");
+        var parts = await WithNetRetry(() => SummaryRequest(msg => Progress("bezig", msg)), "Lesmateriaal");
+        Progress("bezig", "Les-samenvatting schrijven…");
+        var text = await WithNetRetry(() => Gemini.Generate(Config.Str("summary_model"), parts,
+                                                            temperature: 0.3, thinking: 8192, timeoutSec: 600, maxTokens: 32000),
+                                      "Les-samenvatting");
+        text = Regex.Replace(text.Trim(), @"^(oké|ok|hier is|zeker)[^\n]*\n+", "", RegexOptions.IgnoreCase);
+        text = Util.ApplyGlossary(text, Glossary);
+        var meta = string.Join(" · ", new[] { Created.ToString("dd-MM-yyyy"), Teacher, Level }.Where(x => x.Trim() != ""));
+        var title = Subject != "" && !Title.StartsWith(Subject, StringComparison.OrdinalIgnoreCase) ? $"{Subject}: {Title}" : Title;
+        text = $"# {title}\n\n*{meta}*\n\n" + text;
+        File.WriteAllText(SummaryPath, text + "\n");
+        // geen : / \ * ? " < > | in de bestandsnaam
+        var safe = Regex.Replace(title, @"[<>:""/\\|?*\x00-\x1F]", "-").Trim(' ', '.');
+        if (safe.Length > 70) safe = safe[..70].Trim(' ', '.');
+        var docx = DocxIO.MarkdownToDocx(text, Path.Combine(Dir, $"Lessamenvatting - {safe}.docx"), $"Lessamenvatting {title}");
+        Outputs[SummaryKind] = docx;
+        SaveInfo();
+        Log.Write($"les-samenvatting klaar: {docx}");
+    }
+
+    public string SummaryText() => File.Exists(SummaryPath) ? File.ReadAllText(SummaryPath) : "";
+
+    public Snapshot Snapshot()
+    {
+        lock (_lock)
+            return new Snapshot(_version, _chunks.Values.Select(c => c.Copy()).ToList(), _final,
+                                _chunks.Values.Count(c => c.Status is "wachtrij" or "bezig"), _netDown);
+    }
+
+    // ------------------------------------------------------------------ bestaande les openen
+    /// <summary>
+    /// Een les uit haar map laden. <paramref name="resume"/>: na een crash verder gaan; stukken zonder live-tekst gaan
+    /// terug in de wachtrij.
+    /// </summary>
+    public static Lesson Open(string dir, bool resume = false)
+    {
+        var infoPath = Path.Combine(dir, "info.json");
+        if (!File.Exists(infoPath)) throw new InvalidOperationException("Geen les van Notulist Les (info.json ontbreekt): " + dir);
+        var info = JsonNode.Parse(File.ReadAllText(infoPath)) as JsonObject ?? new JsonObject();
+        string S(string k) => info[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        List<string> L(string k) => (info[k] as JsonArray ?? new JsonArray()).Select(x => x?.ToString() ?? "").Where(x => x != "").ToList();
+        var m = new Lesson
+        {
+            Dir = dir,
+            Title = S("titel") is { Length: > 0 } t ? t : Path.GetFileName(dir),
+            Subject = S("vak"),
+            Teacher = S("leerkracht"),
+            Level = S("niveau"),
+            Created = DateTime.TryParse(S("aangemaakt"), out var cr) ? cr : Directory.GetCreationTime(dir),
+            State = S("status") is { Length: > 0 } st ? st : "gestopt",
+            Glossary = string.Join("\n", L("woordenlijst")),
+        };
+        Directory.CreateDirectory(Path.Combine(dir, "stukken"));
+        foreach (var x in (info["materiaal"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+        {
+            var f = x["bestand"]?.ToString() ?? "";
+            if (f == "") continue;
+            double? at = x["tijd"] is JsonValue tv && tv.TryGetValue<double>(out var d) ? d : null;
+            m._materials.Add(new Material(f, x["soort"]?.ToString() ?? Materials.KindOf(f), at));
+        }
+        var notes = Path.Combine(dir, "notities.md");
+        if (File.Exists(notes)) m.Notes = File.ReadAllText(notes);
+        if (File.Exists(m.SummaryPath))
+        {
+            var docx = Directory.GetFiles(dir, "Lessamenvatting - *.docx").OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+            m.Outputs[SummaryKind] = docx ?? m.SummaryPath;
+        }
+        if (File.Exists(m.TranscriptPath)) m.Outputs["transcriptie"] = m.TranscriptPath;
+
+        double pos = 0;
+        foreach (var wav in Directory.GetFiles(Path.Combine(dir, "stukken"), "*.wav").OrderBy(x => x, StringComparer.Ordinal))
+        {
+            if (!int.TryParse(Path.GetFileNameWithoutExtension(wav), out var seq)) continue;
+            var c = new Chunk { Seq = seq, Start = pos, Dur = Math.Max(0, new FileInfo(wav).Length - 44) / 2.0 / Util.SR, Status = "klaar" };
+            var meta = Path.ChangeExtension(wav, ".json");
+            if (File.Exists(meta))
+            {
+                try
+                {
+                    var j = JsonNode.Parse(File.ReadAllText(meta))!;
+                    c.Start = j["start"]?.GetValue<double>() ?? pos;
+                    c.Dur = j["duur"]?.GetValue<double>() ?? c.Dur;
+                    c.Silent = j["stil"]?.GetValue<bool>() ?? false;
+                    c.Status = j["status"]?.ToString() ?? "klaar";
+                    c.Text = j["tekst"]?.ToString() ?? "";
+                    c.Error = j["fout"]?.ToString();
+                }
+                catch (Exception e) { Log.Write($"stuk #{seq}: metagegevens onleesbaar: {e.Message}"); }
+            }
+            if (c.Status == "bezig") c.Status = "wachtrij";
+            if (!resume && c.Status == "wachtrij") c.Status = "fout";
+            if (c.Status == "fout" && c.Error is null) c.Error = "niet verwerkt";
+            m._chunks[seq] = c;
+            pos = c.Start + c.Dur;
+        }
+        m.StartWorkers();
+        if (resume)
+            foreach (var c in m._chunks.Values.Where(c => c.Status is "wachtrij" or "fout" && !c.Silent))
+            {
+                c.Status = "wachtrij";
+                c.Error = null;
+                m._queue.Add(c.Seq);
+            }
+        if (!resume && m.State == "opname") m.MarkStopped();
+        Log.Write($"les geopend{(resume ? " (herstel)" : "")}: {dir}, {m._chunks.Count} stukken");
+        return m;
+    }
+
+    /// <summary>Lessen die nog op "opname" staan (crash, stroom weg, afgesloten tijdens de opname).</summary>
+    public static List<(string Dir, string Title, DateTime Created, double Seconds)> FindUnfinished(int days = 7)
+    {
+        var res = new List<(string, string, DateTime, double)>();
+        if (!Directory.Exists(Config.DataDir)) return res;
+        foreach (var d in Directory.GetDirectories(Config.DataDir))
+        {
+            try
+            {
+                var p = Path.Combine(d, "info.json");
+                if (!File.Exists(p) || (DateTime.Now - File.GetLastWriteTime(p)).TotalDays > days) continue;
+                var info = JsonNode.Parse(File.ReadAllText(p))!;
+                if (info["status"]?.ToString() != "opname") continue;
+                var wavs = Directory.GetFiles(Path.Combine(d, "stukken"), "*.wav");
+                if (wavs.Length == 0) continue;
+                var secs = wavs.Sum(w => Math.Max(0, new FileInfo(w).Length - 44)) / 2.0 / Util.SR;
+                res.Add((d, info["titel"]?.ToString() ?? Path.GetFileName(d),
+                         DateTime.TryParse(info["aangemaakt"]?.ToString(), out var c) ? c : File.GetCreationTime(p), secs));
+            }
+            catch { /* map overslaan */ }
+        }
+        return res.OrderByDescending(x => x.Item3).ToList();
+    }
+
+    /// <summary>Recentste lessen in de gegevensmap (nieuwste eerst).</summary>
+    public static List<(string Dir, string Title)> Recent(int n = 20)
+    {
+        if (!Directory.Exists(Config.DataDir)) return new();
+        return Directory.GetDirectories(Config.DataDir)
+            .Where(d => File.Exists(Path.Combine(d, "info.json")))
+            .OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)
+            .Take(n)
+            .Select(d =>
+            {
+                string t;
+                try
+                {
+                    var j = JsonNode.Parse(File.ReadAllText(Path.Combine(d, "info.json")));
+                    var vak = j?["vak"]?.ToString() ?? "";
+                    t = j?["titel"]?.ToString() ?? "";
+                    if (vak != "" && !t.StartsWith(vak, StringComparison.OrdinalIgnoreCase)) t = $"{vak}: {t}";
+                }
+                catch { t = ""; }
+                return (d, t != "" ? t : Path.GetFileName(d));
+            }).ToList();
+    }
+}

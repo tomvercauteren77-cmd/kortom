@@ -1,0 +1,327 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Notulist.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Notulist Les">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root" Padding="16,8,16,12" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />   <!-- vak, onderwerp, microfoon -->
+            <RowDefinition Height="Auto" />   <!-- opnameband -->
+            <RowDefinition Height="Auto" />   <!-- voorbereiding -->
+            <RowDefinition Height="*" />      <!-- lesmateriaal, notities, transcriptie -->
+            <RowDefinition Height="Auto" />   <!-- onderbalk -->
+        </Grid.RowDefinitions>
+
+        <!-- vak, onderwerp en microfoon; instellingen en help altijd rechts zichtbaar -->
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ComboBox x:Name="SubjectBox" Header="Vak" Width="210" IsEditable="True" PlaceholderText="Kies of typ een vak"
+                          SelectionChanged="SubjectBox_SelectionChanged" TextSubmitted="SubjectBox_TextSubmitted"
+                          LostFocus="SubjectBox_LostFocus" AutomationProperties.AutomationId="SubjectBox"
+                          ToolTipService.ToolTip="Het vak bepaalt hoe de samenvatting opgebouwd wordt (formules, tijdlijn, woordenschat …). Per vak worden de leerkracht en de vaktermen onthouden." />
+                <TextBox x:Name="TitleBox" Header="Onderwerp van de les" Width="300" PlaceholderText="bv. Tweedegraadsvergelijkingen"
+                         AutomationProperties.AutomationId="TitleBox" />
+                <ComboBox x:Name="MicBox" Header="Microfoon" Width="280" SelectionChanged="MicBox_SelectionChanged" />
+                <Button x:Name="RefreshMics" VerticalAlignment="Bottom" Click="RefreshMics_Click"
+                        ToolTipService.ToolTip="Microfoons opnieuw zoeken" AutomationProperties.Name="Microfoons opnieuw zoeken">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                </Button>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                <Button x:Name="SettingsBtn" Click="Settings_Click"
+                        AutomationProperties.Name="Instellingen" ToolTipService.ToolTip="Instellingen: Gemini-sleutel, vakken, taal, modellen, opslagmap (Ctrl+,)">
+                    <FontIcon Glyph="&#xE713;" FontSize="16" />
+                </Button>
+                <Button x:Name="HelpBtn" Click="Help_Click"
+                        AutomationProperties.Name="Handleiding" ToolTipService.ToolTip="Handleiding (F1)">
+                    <FontIcon Glyph="&#xE897;" FontSize="16" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- opnameband -->
+        <Grid Grid.Row="1" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="RecButtons" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="StartBtn" Click="Start_Click" Padding="18,8" Foreground="White"
+                        Background="{StaticResource RecBrush}" ToolTipService.ToolTip="Ctrl+Shift+S">
+                    <Button.Resources>
+                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#A11217" />
+                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#8A0F13" />
+                        <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                        <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#F2F2F2" />
+                    </Button.Resources>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE7C8;" FontSize="14" />
+                        <TextBlock x:Name="StartText" Text="Les opnemen" FontWeight="SemiBold" FontSize="15" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="StarBtn" Click="Star_Click" Padding="14,8" Visibility="Collapsed" AutomationProperties.Name="Belangrijk"
+                        ToolTipService.ToolTip="Dit moment is belangrijk (F8): zet een ★ met het tijdstip in je notities; de samenvatting legt er de nadruk op">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="★" FontSize="15" Foreground="{ThemeResource StarBrush}" />
+                        <TextBlock Text="Belangrijk" FontSize="15" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="PauseBtn" Click="Pause_Click" Padding="16,8" Visibility="Collapsed" ToolTipService.ToolTip="Ctrl+Shift+P">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon x:Name="PauseIcon" Glyph="&#xE769;" FontSize="14" />
+                        <TextBlock x:Name="PauseText" Text="Pauze" FontSize="15" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="StopBtn" Click="Stop_Click" AutomationProperties.Name="Les afsluiten" Padding="16,8" Visibility="Collapsed"
+                        ToolTipService.ToolTip="Ctrl+Shift+S">
+                    <Button.Resources>
+                        <ResourceDictionary>
+                            <ResourceDictionary.ThemeDictionaries>
+                                <ResourceDictionary x:Key="Light">
+                                    <SolidColorBrush x:Key="ButtonBackground" Color="#1F2A44" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#344264" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#141B2D" />
+                                    <SolidColorBrush x:Key="ButtonForeground" Color="White" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#E4E7EC" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#1F2A44" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#344264" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#141B2D" />
+                                </ResourceDictionary>
+                                <ResourceDictionary x:Key="Default">
+                                    <SolidColorBrush x:Key="ButtonBackground" Color="#E4E7EC" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#FFFFFF" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#C9CED6" />
+                                    <SolidColorBrush x:Key="ButtonForeground" Color="#1F2A44" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#1F2A44" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#1F2A44" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#E4E7EC" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#FFFFFF" />
+                                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#C9CED6" />
+                                </ResourceDictionary>
+                            </ResourceDictionary.ThemeDictionaries>
+                        </ResourceDictionary>
+                    </Button.Resources>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Rectangle Width="11" Height="11" RadiusX="1.5" RadiusY="1.5" VerticalAlignment="Center"
+                                   Fill="{Binding Foreground, ElementName=StopText}" />
+                        <TextBlock x:Name="StopText" Text="Les afsluiten" FontSize="15" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <Ellipse x:Name="RecDot" Grid.Column="1" Width="12" Height="12" Fill="Transparent" VerticalAlignment="Center" />
+            <TextBlock x:Name="TimerText" Grid.Column="2" Text="00:00" FontSize="26" FontWeight="SemiLight"
+                       VerticalAlignment="Center" MinWidth="86" />
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                        ToolTipService.ToolTip="Geluidsniveau van de microfoon">
+                <TextBlock Text="Mic" Width="22" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ProgressBar x:Name="LevelBar" Width="120" Maximum="100" VerticalAlignment="Center" />
+            </StackPanel>
+            <Border x:Name="StatusBorder" Grid.Column="4" HorizontalAlignment="Left" VerticalAlignment="Center"
+                    CornerRadius="4" Padding="10,4">
+                <TextBlock x:Name="StatusText" Text="Klaar om te starten" TextWrapping="Wrap" />
+            </Border>
+        </Grid>
+
+        <!-- voorbereiding -->
+        <Expander x:Name="PrepExpander" Grid.Row="2" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Stretch" Expanding="PrepExpander_Changed" Collapsed="PrepExpander_Changed">
+            <Expander.Header>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock Text="Over de les" FontWeight="SemiBold" />
+                    <TextBlock x:Name="PrepSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Expander.Header>
+            <Grid ColumnSpacing="32">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="8">
+                    <TextBox x:Name="TeacherBox" Header="Leerkracht" Width="240" PlaceholderText="bv. mevrouw Peeters"
+                             AutomationProperties.AutomationId="TeacherBox" />
+                    <TextBox x:Name="LevelBox" Header="Niveau" Width="240" PlaceholderText="bv. 4e middelbaar, 1e bachelor"
+                             AutomationProperties.AutomationId="LevelBox"
+                             ToolTipService.ToolTip="Voor welk niveau de samenvatting geschreven wordt" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="6">
+                    <TextBlock>
+                        <Run Text="Vaktermen en namen" FontWeight="SemiBold" />
+                        <Run Text="  één per regel; worden altijd zo gespeld (per vak onthouden)" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </TextBlock>
+                    <TextBox x:Name="GlossaryBox" AcceptsReturn="True" TextWrapping="Wrap" Height="96"
+                             AutomationProperties.AutomationId="GlossaryBox" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="6">
+                    <TextBlock Text="Bestaande opname of les" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <Button x:Name="FileBtn" Content="Audiobestand verwerken…" Click="TranscribeFile_Click"
+                            ToolTipService.ToolTip="Een les die je al opnam (wav, mp3, m4a) transcriberen en samenvatten" />
+                    <DropDownButton x:Name="OpenLessonBtn" Content="Les openen"
+                                    ToolTipService.ToolTip="Een eerdere les openen: transcriptie verbeteren, samenvatting opnieuw maken, naluisteren">
+                        <DropDownButton.Flyout>
+                            <MenuFlyout x:Name="OpenLessonMenu" Opening="OpenLessonMenu_Opening" />
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+                </StackPanel>
+            </Grid>
+        </Expander>
+
+        <!-- hoofdvlak -->
+        <Grid Grid.Row="3" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="320" />
+                <ColumnDefinition Width="*" MinWidth="360" />
+            </Grid.ColumnDefinitions>
+            <Grid RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="2*" MinHeight="150" />
+                    <RowDefinition Height="3*" />
+                </Grid.RowDefinitions>
+                <!-- lesmateriaal: ook bestanden naartoe slepen -->
+                <Grid x:Name="MaterialCard" Style="{StaticResource CardGrid}" RowSpacing="6" AllowDrop="True"
+                      DragOver="Material_DragOver" Drop="Material_Drop">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center" TextWrapping="Wrap">
+                            <Run Text="Lesmateriaal" FontWeight="SemiBold" />
+                            <Run Text="  PowerPoint, pdf, Word, foto's van het bord; of sleep ze hierheen" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </TextBlock>
+                        <Button x:Name="AddMaterialBtn" Grid.Column="1" Click="AddMaterial_Click" AutomationProperties.Name="Lesmateriaal toevoegen">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                <TextBlock Text="Toevoegen…" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <ListView x:Name="MaterialList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" />
+                </Grid>
+                <!-- notities -->
+                <Grid Grid.Row="1" Style="{StaticResource CardGrid}" RowSpacing="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock>
+                        <Run Text="Mijn notities" FontWeight="SemiBold" />
+                        <Run Text="  Alt+T = tijdstip, F8 = ★ belangrijk" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </TextBlock>
+                    <TextBox x:Name="NotesBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" FontSize="15"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" PreviewKeyDown="NotesBox_PreviewKeyDown"
+                             AutomationProperties.AutomationId="NotesBox"
+                             PlaceholderText="Je eigen notities, vragen, wat je niet begreep. Ze gaan mee naar de samenvatting." />
+                </Grid>
+            </Grid>
+
+            <!-- transcriptie en samenvatting -->
+            <TabView x:Name="Tabs" Grid.Column="1" IsAddTabButtonVisible="False" TabWidthMode="SizeToContent"
+                     CanReorderTabs="False" CanDragTabs="False">
+                <TabViewItem x:Name="TabLive" Header="Live" IsClosable="False">
+                    <ScrollViewer x:Name="LiveScroll" Padding="16,12">
+                        <RichTextBlock x:Name="LiveView" IsTextSelectionEnabled="True" FontSize="15" LineHeight="22" />
+                    </ScrollViewer>
+                </TabViewItem>
+                <TabViewItem x:Name="TabTranscript" Header="Transcriptie" IsClosable="False">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="TranscriptTools" Orientation="Horizontal" Spacing="6" Padding="16,10,16,0" Visibility="Collapsed">
+                            <ToggleButton x:Name="EditTranscriptBtn" Click="EditTranscript_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE70F;" FontSize="13" />
+                                    <TextBlock x:Name="EditTranscriptText" Text="Bewerken" />
+                                </StackPanel>
+                            </ToggleButton>
+                            <Button x:Name="RedoTranscriptBtn" Content="Opnieuw transcriberen" Click="RedoTranscript_Click"
+                                    ToolTipService.ToolTip="De transcriptie opnieuw laten maken met de huidige vaktermen" />
+                            <TextBlock Text="klik ▶ om een passage na te luisteren" VerticalAlignment="Center" Margin="6,0,0,0"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <ScrollViewer x:Name="TranscriptScroll" Grid.Row="1" Padding="16,12">
+                            <RichTextBlock x:Name="TranscriptView" IsTextSelectionEnabled="True" FontSize="15" LineHeight="22" />
+                        </ScrollViewer>
+                        <TextBox x:Name="TranscriptEdit" Grid.Row="1" Margin="16,12" AcceptsReturn="True" TextWrapping="Wrap"
+                                 FontSize="14" Visibility="Collapsed" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                    </Grid>
+                </TabViewItem>
+                <TabViewItem x:Name="TabSummary" Header="Les-samenvatting" IsClosable="False">
+                    <ScrollViewer Padding="16,12">
+                        <RichTextBlock x:Name="SummaryView" IsTextSelectionEnabled="True" FontSize="15" LineHeight="22" />
+                    </ScrollViewer>
+                </TabViewItem>
+            </TabView>
+        </Grid>
+
+        <!-- onderbalk: knoppen verschijnen pas als ze iets kunnen doen -->
+        <Grid Grid.Row="4" ColumnSpacing="8" BorderThickness="0,1,0,0" Padding="0,10,0,0"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <ProgressRing x:Name="BusyRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed" />
+                <TextBlock x:Name="FinalText" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="StopPlayBtn" Click="StopPlay_Click" Visibility="Collapsed" AutomationProperties.Name="Stop afspelen">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE71A;" FontSize="13" />
+                        <TextBlock x:Name="StopPlayText" Text="Stop afspelen" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="RetryBtn" Click="Retry_Click" Visibility="Collapsed" />
+                <Button x:Name="NewBtn" Content="Nieuwe les" Click="New_Click" Visibility="Collapsed" />
+                <Button x:Name="FolderBtn" Click="Folder_Click" AutomationProperties.Name="Open map" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                        <TextBlock Text="Open map" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="MakeSummaryBtn" Click="MakeSummary_Click" Visibility="Collapsed" />
+                <Button x:Name="CopyBtn" Click="Copy_Click" AutomationProperties.Name="Kopieer tekst" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                        <TextBlock Text="Kopieer tekst" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="WordBtn" Click="Word_Click" AutomationProperties.Name="Open in Word" Visibility="Collapsed" Foreground="White"
+                        Background="{StaticResource WordBrush}">
+                    <Button.Resources>
+                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#1E3F73" />
+                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#173361" />
+                        <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                        <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#F2F2F2" />
+                    </Button.Resources>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="14" />
+                        <TextBlock Text="Open in Word" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
