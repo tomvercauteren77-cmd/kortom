@@ -157,6 +157,9 @@
                     <TextBox x:Name="LevelBox" Header="Niveau" Width="240" PlaceholderText="bv. 4e middelbaar, 1e bachelor"
                              AutomationProperties.AutomationId="LevelBox"
                              ToolTipService.ToolTip="Voor welk niveau de samenvatting geschreven wordt" />
+                    <ComboBox x:Name="LanguageBox" Header="Taal van de les" Width="240" DisplayMemberPath="Label"
+                              SelectionChanged="LanguageBox_SelectionChanged" AutomationProperties.AutomationId="LanguageBox"
+                              ToolTipService.ToolTip="In welke taal de les gegeven wordt (per vak onthouden). Automatisch: Nederlands of Engels, ook door elkaar." />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Spacing="6">
                     <TextBlock>
@@ -165,6 +168,10 @@
                     </TextBlock>
                     <TextBox x:Name="GlossaryBox" AcceptsReturn="True" TextWrapping="Wrap" Height="96"
                              AutomationProperties.AutomationId="GlossaryBox" />
+                    <TextBlock x:Name="ExpectedText" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"
+                               Text="Bij de start voorspelt Gemini de vaktaal uit het vak, het onderwerp en het lesmateriaal."
+                               AutomationProperties.AutomationId="ExpectedText" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="6">
                     <TextBlock Text="Bestaande opname of les" Style="{StaticResource BodyStrongTextBlockStyle}" />

@@ -25,7 +25,7 @@ public static class Config
         ["mic"] = "",
         ["silence_warn_seconds"] = 60,
         ["network_wait_seconds"] = 900,
-        ["language"] = "nl-BE",
+        ["language"] = "auto",
         ["output_language"] = "",
         ["subjects"] = new JsonArray(Subjects.Defaults.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray()),
         ["subject"] = "",

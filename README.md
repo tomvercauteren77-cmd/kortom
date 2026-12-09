@@ -19,6 +19,13 @@ Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
   (`per_subject`). Het vak geeft de samenvatting een aanwijzing mee (`Core\Subjects.cs`): formules en uitgewerkte
   voorbeelden bij wiskunde en wetenschappen, een tijdlijn bij geschiedenis, een woordenlijst in de doeltaal bij talen.
   Taalvakken worden in beide talen getranscribeerd.
+- **Taal van de les** per vak (`per_subject` › `language`): standaard `auto`, Nederlands of Engels, ook door elkaar;
+  de samenvatting volgt de taal van de les, tenzij `output_language` vast staat.
+- **Vaktaal voorspellen** (`Lesson.PredictTerms`, snel model): bij de start, en opnieuw als materiaal, onderwerp of taal
+  verandert, voorspelt Gemini 30 tot 80 vaktermen uit vak, onderwerp, niveau, taal en lesmateriaal (tekst van dia's,
+  Word, kleine pdf's en foto's, zonder PowerPoint en zonder opladen: `Materials.TermsParts`). Die gaan als hulp mee in
+  elke transcriptie-opdracht (niet afgedwongen zoals de eigen vaktermen) en in de samenvatting. Bewaard in `info.json`
+  (`verwachte_termen`, `verwacht_voor`).
 - **Lesmateriaal** (`Core\Materials.cs`), toe te voegen voor, tijdens of na de les; gekopieerd naar `materiaal\`:
   - PowerPoint: met PowerPoint geïnstalleerd omgezet naar pdf via COM (eigen STA-thread, met time-out; een PowerPoint
     die de gebruiker al open had, blijft open). Zonder PowerPoint (of met `NOTULIST_NO_POWERPOINT=1`): tekst,
@@ -86,6 +93,9 @@ Echte les met Gemini (sleutel uit `GEMINI_API_KEY`, zonder `NOTULIST_FAKE`):
 ```powershell
 dotnet run --project CoreTest -c Release -- --live <testmap> <les.wav> CoreTest\testdata\pythagoras.pptx
 ```
+
+Een andere les (bv. Engelstalig, zonder materiaal): `--vak=Economie "--onderwerp=Price elasticity" --woorden=`, en
+eventueel `--taal=en`. De voorspelde vaktermen worden mee afgedrukt.
 
 Dat drukt de transcriptie en de les-samenvatting af en kopieert het Word-document naar de testmap.
 

@@ -42,6 +42,29 @@ Check(tpt.Contains("Geen sprekernamen") && tpt.Contains("taalles") && tpt.Contai
       "Transcriptie-opdracht: zonder sprekers, taalles, vaktermen");
 Check(!Prompts.TranscribeParts(new byte[100], "Wiskunde", "")[0]!["text"]!.ToString().Contains("taalles"), "Wiskunde: geen taalles");
 
+// 2a. taal van de les: Nederlands of Engels
+Check(Language.Default.Code == Language.Auto, "Standaard: Nederlands of Engels automatisch");
+var tAuto = Prompts.TranscribeParts(new byte[100], "Economie", "", "", Language.Auto)[0]!["text"]!.ToString();
+var tEn = Prompts.TranscribeParts(new byte[100], "Economics", "", "", "en")[0]!["text"]!.ToString();
+var tNl = Prompts.TranscribeParts(new byte[100], "Economie", "", "", "nl-BE")[0]!["text"]!.ToString();
+Check(tAuto.Contains("Nederlands of Engels") && tAuto.Contains("vertaal niets") && tAuto.Contains("[stilte]\" schrijf je altijd"),
+      "Automatisch: Nederlands of Engels, niet vertalen");
+Check(tEn.Contains("in het Engels; vertaal niets") && !tNl.Contains("Engels"), "Engelstalige les; Nederlandstalige les zonder Engels");
+Check(Language.WriteRule(Language.Auto).Contains("taal waarin de les gegeven werd") && Language.WriteRule("en").Contains("in het Engels")
+      && Language.WriteRule("nl-BE") == "Schrijf in het Nederlands.", "Samenvatting in de taal van de les");
+Config.Set("output_language", "nl");
+Check(Language.WriteRule("en") == "Schrijf in het Nederlands.", "Samenvatting altijd in het Nederlands als dat zo ingesteld is");
+Config.Set("output_language", "");
+Config.SetForSubject("Economics", "language", "en");
+Check(Language.ForSubject("Economics").Code == "en" && Language.ForSubject("Wiskunde").Code == Language.Auto, "Taal per vak onthouden");
+
+// 2b. vaktaal voorspellen
+Check(Prompts.ParseTerms("Hier is de lijst:\n1. Pythagoras\n- hypotenusa\n* **cosinus**\n2) a² + b² = c²\nhypotenusa\n\nDit is een veel te lange zin die geen vakterm is maar uitleg")
+      == "Pythagoras\nhypotenusa\ncosinus\na² + b² = c²", "Antwoord met vaktermen opschonen: " + Prompts.ParseTerms("1. Pythagoras\n- hypotenusa"));
+var tExp = Prompts.TranscribeParts(new byte[100], "Wiskunde", "Pythagoras", "", Language.Auto, "Pythagoras\nhypotenusa\nrechthoekszijde")[0]!["text"]!.ToString();
+Check(tExp.Contains("waarschijnlijk vallen") && tExp.Contains("hypotenusa, rechthoekszijde.") && !tExp.Contains("Pythagoras, hypotenusa"),
+      "Transcriptie-opdracht: verwachte vaktermen als hulp, zonder dubbel met de woordenlijst");
+
 // 3. instellingen per vak
 Config.SetForSubject("Wiskunde", "teacher", "mevrouw Peeters");
 Config.SetForSubject("Wiskunde", "glossary", "Pythagoras\nhypotenusa");
@@ -107,6 +130,11 @@ Environment.SetEnvironmentVariable("NOTULIST_NO_POWERPOINT", "1");
     Check(parts2.Count(p => p?["fileData"] != null) >= 1 && parts2.Count(p => p?["inlineData"] != null) >= 1,
           "Boven het budget: opladen via de Files API, kleine bestanden blijven in de aanvraag");
     Materials.InlineBudget = 14_000_000;
+    var tp2 = Materials.TermsParts(lesDir, items);
+    var tpText = string.Join("\n", tp2.Select(p => p?["text"]?.ToString()).Where(t => t != null));
+    Check(tpText.Contains("LESMATERIAAL (tekst)") && tpText.Contains("schuine zijde") && tpText.Contains("zeker op de toets")
+          && tpText.Contains("rechthoekige driehoeken") && tp2.Count(p => p?["inlineData"] != null) == 2,
+          $"Materiaal voor de vaktaal: dia's, notities, Word, kleine pdf en foto ({tp2.Count} delen)");
 }
 
 // 8. PowerPoint → pdf (alleen als PowerPoint geïnstalleerd is)
@@ -151,12 +179,21 @@ byte[] Noise(int sec)
     var snap = l.Snapshot();
     Check(snap.Chunks.Count >= 2 && snap.Chunks.All(c => c.Status is "klaar" or "stil") && snap.Chunks.Any(c => c.Text.Contains("leerkracht")),
           $"{snap.Chunks.Count} live-stukken: " + string.Join(", ", snap.Chunks.Select(c => $"{c.Dur:0}s {c.Status}")));
+    Check(l.LanguageCode == Language.Auto, "Nieuwe les: taal van het vak (automatisch)");
+    await l.PredictTerms();
+    Check(Util.Names(l.ExpectedTerms).Contains("hypotenusa"), "Vaktaal voorspeld: " + l.ExpectedTerms.Replace("\n", ", "));
+    var sw2 = System.Diagnostics.Stopwatch.StartNew();
+    await l.PredictTerms();
+    Check(sw2.ElapsedMilliseconds < 200, $"Niets veranderd: niet opnieuw voorspellen ({sw2.ElapsedMilliseconds} ms)");
+    var econ = new Lesson("Supply and demand", "Economics", "", "", "");
+    Check(econ.LanguageCode == "en", "Les Economics: Engels (onthouden bij het vak)");
     l.SetNotes("[00:12] ★ formule kennen");
     var req = await l.SummaryRequest();
     var reqText = string.Join("\n", req.Select(p => p?["text"]?.ToString()).Where(t => t != null));
     Check(reqText.Contains("Vak: Wiskunde") && reqText.Contains("Leerkracht: mevrouw Peeters") && reqText.Contains("Niveau: 3e middelbaar")
           && reqText.Contains("### Zelftest") && reqText.Contains("formule") && reqText.Contains("=== LESMATERIAAL 1: pythagoras.pptx")
-          && reqText.Contains("★ formule kennen") && reqText.Contains("=== TRANSCRIPTIE VAN DE LES ==="),
+          && reqText.Contains("★ formule kennen") && reqText.Contains("=== TRANSCRIPTIE VAN DE LES ===")
+          && reqText.Contains("Taal van de les: Nederlands of Engels") && reqText.Contains("Verwachte vaktermen") && reqText.Contains("taal waarin de les gegeven werd"),
           "Aanvraag voor de samenvatting: vak, leerkracht, niveau, vakaanwijzing, materiaal, notities en transcriptie");
     var nPdf = req.Count(p => p?["inlineData"]?["mimeType"]?.ToString() == "application/pdf");
     Check(nPdf == 1 || Type.GetTypeFromProgID("PowerPoint.Application") is null, $"PowerPoint als pdf in de aanvraag ({nPdf})");
@@ -175,6 +212,10 @@ byte[] Noise(int sec)
     var o = Lesson.Open(l.Dir);
     Check(o.Subject == "Wiskunde" && o.Teacher == "mevrouw Peeters" && o.Level == "3e middelbaar" && o.GetMaterials().Count == 1
           && o.Outputs.ContainsKey(Lesson.SummaryKind) && o.Notes.Contains("★"), "Les openen: gegevens, materiaal, uitvoer en notities terug");
+    var swo = System.Diagnostics.Stopwatch.StartNew();
+    await o.PredictTerms();
+    Check(o.LanguageCode == Language.Auto && o.ExpectedTerms == l.ExpectedTerms && swo.ElapsedMilliseconds < 200,
+          "Les openen: taal en voorspelde vaktaal terug (niet opnieuw voorspeld)");
     Check(Lesson.Recent().Any(r => r.Dir == l.Dir && r.Title.StartsWith("Wiskunde")), "Recente lessen");
 }
 
@@ -269,8 +310,18 @@ static async Task<int> Live(string dir, string wavPath, string[] materials)
     if (Gemini.Fake) { Console.WriteLine("Zet NOTULIST_FAKE uit voor --live."); return 1; }
     if (Keys.Gemini is null) { Console.WriteLine("Geen GEMINI_API_KEY."); return 1; }
     Directory.CreateDirectory(dir);
-    var l = new Lesson("De stelling van Pythagoras", "Wiskunde", "meneer Janssens", "3e middelbaar", "Pythagoras\nhypotenusa");
+    // opties: --vak=… --onderwerp=… --taal=auto|nl-BE|en|… --woorden=a;b (anders de Pythagoras-les)
+    string Opt(string name, string def) =>
+        materials.FirstOrDefault(a => a.StartsWith($"--{name}=")) is { } a ? a[(name.Length + 3)..] : def;
+    var subject = Opt("vak", "Wiskunde");
+    var l = new Lesson(Opt("onderwerp", "De stelling van Pythagoras"), subject, subject == "Wiskunde" ? "meneer Janssens" : "",
+                       "3e middelbaar", Opt("woorden", subject == "Wiskunde" ? "Pythagoras;hypotenusa" : "").Replace(';', '\n'),
+                       Opt("taal", Language.Auto));
+    materials = materials.Where(a => !a.StartsWith("--")).ToArray();
     foreach (var m in materials) l.AddMaterial(m, Materials.KindOf(m) == "afbeelding" ? 30 : null);
+    var tp = DateTime.Now;
+    await l.PredictTerms();
+    Console.WriteLine($"Vaktaal voorspeld in {(DateTime.Now - tp).TotalSeconds:0.0} s");
     var ch = new Chunker(l.AddChunk) { MinLevel = 0.004 };
     var pcm = Util.LoadAudioFile(wavPath);
     for (int i = 0; i < pcm.Length; i += 3200) ch.Push(pcm[i..Math.Min(pcm.Length, i + 3200)]);
@@ -288,6 +339,7 @@ static async Task<int> Live(string dir, string wavPath, string[] materials)
     }
     var f = l.Snapshot().Final;
     Console.WriteLine($"Status: {f.Status} {f.Error} na {(DateTime.Now - t0).TotalSeconds:0} s");
+    Console.WriteLine($"\n===== VERWACHTE VAKTERMEN ({Util.Names(l.ExpectedTerms).Count}) =====\n" + l.ExpectedTerms.Replace("\n", ", "));
     Console.WriteLine("\n===== TRANSCRIPTIE =====\n" + l.TranscriptMarkdown());
     Console.WriteLine("\n===== LES-SAMENVATTING =====\n" + l.SummaryText());
     if (l.Outputs.TryGetValue(Lesson.SummaryKind, out var docx)) File.Copy(docx, Path.Combine(dir, Path.GetFileName(docx)), true);

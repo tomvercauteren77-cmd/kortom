@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += OnClosing;
 
         PrepExpander.IsExpanded = true;
+        LanguageBox.ItemsSource = Language.Spoken;
         LoadSubjects();
         LevelBox.Text = Config.Str("level");
         Render.Placeholder(LiveView, LivePlaceholder);
@@ -241,6 +242,8 @@ public sealed partial class MainWindow : Window
             TitleBox.Text = m.Title;
             TeacherBox.Text = m.Teacher;
             LevelBox.Text = m.Level;
+            LanguageBox.SelectedItem = Language.Get(m.LanguageCode);
+            ShowExpected(m);
             GlossaryBox.Text = m.Glossary;
             NotesBox.Text = m.Notes;
             _notesSaved = m.Notes;
@@ -375,6 +378,7 @@ public sealed partial class MainWindow : Window
             RememberSubjectDetails(_subjectShown);
             TeacherBox.Text = Config.ForSubject(s, "teacher");
             GlossaryBox.Text = Config.ForSubject(s, "glossary");
+            LanguageBox.SelectedItem = Language.ForSubject(s);
         }
         _subjectShown = s;
         UpdatePrepSummary();
@@ -385,6 +389,30 @@ public sealed partial class MainWindow : Window
         if (subject.Trim() == "") return;
         Config.SetForSubject(subject, "teacher", TeacherBox.Text.Trim());
         Config.SetForSubject(subject, "glossary", NormGlossary());
+        Config.SetForSubject(subject, "language", LanguageCode());
+    }
+
+    string LanguageCode() => (LanguageBox.SelectedItem as Language.Option ?? Language.Default).Code;
+
+    void LanguageBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (_lesson is null) RememberSubjectDetails(SubjectText());
+        else SyncDetails();
+    }
+
+    /// <summary>De door Gemini voorspelde vaktaal tonen (onder de vaktermen).</summary>
+    void ShowExpected(Lesson? m)
+    {
+        var terms = m is null ? new List<string>() : Util.Names(m.ExpectedTerms);
+        if (terms.Count == 0)
+        {
+            ExpectedText.Text = "Bij de start voorspelt Gemini de vaktaal uit het vak, het onderwerp en het lesmateriaal.";
+            ToolTipService.SetToolTip(ExpectedText, null);
+            return;
+        }
+        ExpectedText.Text = $"Gemini verwacht ook ({terms.Count}): " + string.Join(", ", terms);
+        ToolTipService.SetToolTip(ExpectedText, string.Join("\n", terms));
     }
 
     void PrepExpander_Changed(Expander sender, object args) => UpdatePrepSummary();
@@ -411,8 +439,9 @@ public sealed partial class MainWindow : Window
     void SyncDetails()
     {
         if (_lesson is null) return;
-        _lesson.SetDetails(TitleBox.Text, SubjectText(), TeacherBox.Text, LevelBox.Text, NormGlossary());
+        _lesson.SetDetails(TitleBox.Text, SubjectText(), TeacherBox.Text, LevelBox.Text, NormGlossary(), LanguageCode());
         RememberSubjectDetails(SubjectText());
+        if (!_stopped) _lesson.PredictTermsInBackground();      // onderwerp of taal veranderd tijdens de les
     }
 
     // ------------------------------------------------------------------ lesmateriaal
@@ -468,6 +497,7 @@ public sealed partial class MainWindow : Window
             }
         }
         RenderMaterials();
+        if (ok.Count > 0 && _lesson != null && !_stopped) _lesson.PredictTermsInBackground();
         if (ok.Count > 0)
             SetStatus(_lesson is { } l && _stopped && l.Outputs.ContainsKey(Lesson.SummaryKind)
                 ? $"✓ Toegevoegd: {string.Join(", ", ok)}. Klik Maak les-samenvatting opnieuw om het te verwerken."
@@ -525,7 +555,11 @@ public sealed partial class MainWindow : Window
     void RemoveMaterial(string name)
     {
         if (_lesson is { Busy: true }) return;
-        if (_lesson != null) _lesson.RemoveMaterial(name);
+        if (_lesson != null)
+        {
+            _lesson.RemoveMaterial(name);
+            if (!_stopped) _lesson.PredictTermsInBackground();
+        }
         else _pendingMaterials.RemoveAll(p => Path.GetFileName(p) == name);
         RenderMaterials();
     }
@@ -562,7 +596,7 @@ public sealed partial class MainWindow : Window
     void NewLessonObj()
     {
         var subject = SubjectText();
-        _lesson = new Lesson(TitleBox.Text, subject, TeacherBox.Text, LevelBox.Text, NormGlossary());
+        _lesson = new Lesson(TitleBox.Text, subject, TeacherBox.Text, LevelBox.Text, NormGlossary(), LanguageCode());
         foreach (var p in _pendingMaterials)
         {
             try { _lesson.AddMaterial(p); }
@@ -588,6 +622,7 @@ public sealed partial class MainWindow : Window
         _lesson.SetNotes(NotesText());
         _notesSaved = NotesText();
         _chunker = new Chunker(_lesson.AddChunk) { MinLevel = 0.004 };
+        _lesson.PredictTermsInBackground();
         _seenVersion = -1;
         _shownDocs.Clear();
         _stopped = false;
@@ -800,6 +835,7 @@ public sealed partial class MainWindow : Window
         _stopped = false;
         _failed = 0;
         if (!keepMaterials) _pendingMaterials.Clear();
+        ShowExpected(null);
         TitleBox.Text = "";
         NotesBox.Text = "";
         _notesSaved = "";
@@ -870,6 +906,7 @@ public sealed partial class MainWindow : Window
         _seenVersion = snap.Version;
         var atBottom = LiveScroll.VerticalOffset >= LiveScroll.ScrollableHeight - 40;
         if (snap.Chunks.Count > 0) Render.Live(LiveView, snap.Chunks, PlayAt);
+        ShowExpected(m);
         if (atBottom) LiveScroll.UpdateLayout();
         if (atBottom) LiveScroll.ChangeView(null, LiveScroll.ScrollableHeight, null, true);
         _failed = snap.Chunks.Count(c => c.Status == "fout");

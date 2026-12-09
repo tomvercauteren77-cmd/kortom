@@ -118,8 +118,8 @@ public sealed partial class MainWindow
 
         // ---------------------------------------------------------------- taal
         Section("Taal");
-        var langBox = new ComboBox { Header = "Voertaal van de les", Width = 380, DisplayMemberPath = "Label", ItemsSource = Language.Spoken };
-        langBox.SelectedItem = Language.Lesson;
+        var langBox = new ComboBox { Header = "Standaard taal van de les (voor een vak zonder eigen keuze)", Width = 380, DisplayMemberPath = "Label", ItemsSource = Language.Spoken };
+        langBox.SelectedItem = Language.Default;
         panel.Children.Add(langBox);
         var outBox = new ComboBox { Header = "Taal van de les-samenvatting", Width = 380, DisplayMemberPath = "Label", ItemsSource = Language.Written };
         outBox.SelectedItem = Language.Written.FirstOrDefault(o => o.Code == Config.Str("output_language")) ?? Language.Written[0];

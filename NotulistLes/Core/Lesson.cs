@@ -37,6 +37,10 @@ public class Lesson
     public string Teacher { get; set; } = "";
     public string Level { get; set; } = "";
     public string Glossary { get; set; } = "";
+    /// <summary>Voertaal (code uit <see cref="Language.Spoken"/>), standaard Nederlands of Engels automatisch.</summary>
+    public string LanguageCode { get; set; } = Language.Auto;
+    /// <summary>Door Gemini voorspelde vaktaal voor deze les, één term per regel (hulp voor de transcriptie).</summary>
+    public string ExpectedTerms { get; private set; } = "";
     public string Notes { get; private set; } = "";
     public Dictionary<string, string> Outputs { get; } = new();   // soort -> pad
     /// <summary>"opname" zolang er opgenomen wordt (of na een crash), daarna "gestopt".</summary>
@@ -55,10 +59,11 @@ public class Lesson
 
     Lesson() { }
 
-    public Lesson(string title, string subject, string teacher, string level, string glossary)
+    public Lesson(string title, string subject, string teacher, string level, string glossary, string? language = null)
     {
         Created = DateTime.Now;
         Subject = subject.Trim();
+        LanguageCode = language ?? Language.ForSubject(Subject).Code;
         Teacher = teacher.Trim();
         Level = level.Trim();
         Glossary = glossary;
@@ -98,18 +103,22 @@ public class Lesson
             ["vak"] = Subject,
             ["leerkracht"] = Teacher,
             ["niveau"] = Level,
+            ["taal"] = LanguageCode,
             ["aangemaakt"] = Created.ToString("s"),
             ["status"] = State,
             ["woordenlijst"] = new JsonArray(Util.Names(Glossary).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             ["materiaal"] = mats,
+            ["verwachte_termen"] = new JsonArray(Util.Names(ExpectedTerms).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            ["verwacht_voor"] = _termsKey,
             ["modellen"] = Config.Models(),
             ["app"] = "Notulist Les " + typeof(Lesson).Assembly.GetName().Version?.ToString(3),
         };
         lock (_lock) Util.WriteAtomic(Path.Combine(Dir, "info.json"), Util.Json(info));
     }
 
-    public void SetDetails(string title, string subject, string teacher, string level, string glossary)
+    public void SetDetails(string title, string subject, string teacher, string level, string glossary, string? language = null)
     {
+        if (language != null) LanguageCode = language;
         if (title.Trim() != "") Title = title.Trim();
         Subject = subject.Trim();
         Teacher = teacher.Trim();
@@ -130,6 +139,63 @@ public class Lesson
     {
         State = "gestopt";
         SaveInfo();
+    }
+
+    // ------------------------------------------------------------------ vaktaal voorspellen
+    string _termsKey = "";
+    int _termsRunning;
+    volatile bool _termsAgain;
+
+    /// <summary>Waarop de voorspelling steunt: verandert dit, dan opnieuw voorspellen.</summary>
+    string TermsKey() => string.Join("|", Subject, Title, Level, LanguageCode, string.Join(",", GetMaterials().Select(m => m.File)));
+
+    /// <summary>
+    /// De vaktaal van deze les voorspellen uit vak, onderwerp, niveau, taal en lesmateriaal (Gemini, snel model).
+    /// Doet niets als er niets veranderd is sinds de vorige voorspelling.
+    /// </summary>
+    public async Task PredictTerms()
+    {
+        var key = TermsKey();
+        if (key == _termsKey) return;
+        var mats = GetMaterials();
+        if (Subject == "" && mats.Count == 0 && Title.StartsWith("Les ")) return;      // niets om op te steunen
+        var t0 = DateTime.Now;
+        var matParts = Materials.TermsParts(Dir, mats);
+        var parts = new JsonArray(Gemini.Text(Prompts.Terms(this, matParts.Count > 0)));
+        foreach (var p in matParts) parts.Add(p!.DeepClone());
+        var text = await Gemini.Generate(Config.Str("live_model"), parts, temperature: 0.2, thinking: 512, timeoutSec: 90,
+                                         maxTokens: 4096, attempts: 2,
+                                         fake: $"{(Subject != "" ? Subject : "Vak")}\nPythagoras\nhypotenusa\nrechthoekszijde");
+        var terms = Prompts.ParseTerms(text);
+        if (Util.Names(terms).Count == 0) throw new AiException("Geen vaktermen ontvangen.");
+        lock (_lock)
+        {
+            ExpectedTerms = terms;
+            _termsKey = key;
+            _version++;
+        }
+        SaveInfo();
+        Log.Write($"vaktermen voorspeld: {Util.Names(terms).Count} in {(DateTime.Now - t0).TotalSeconds:0.0} s ({mats.Count} materiaal)");
+    }
+
+    /// <summary>Voorspellen op de achtergrond (bij de start en als er materiaal bijkomt); één tegelijk.</summary>
+    public void PredictTermsInBackground()
+    {
+        _termsAgain = true;
+        if (Interlocked.CompareExchange(ref _termsRunning, 1, 0) != 0) return;
+        Task.Run(async () =>
+        {
+            try
+            {
+                while (_termsAgain)
+                {
+                    _termsAgain = false;
+                    try { await PredictTerms(); }
+                    catch (Exception e) { Log.Write("vaktermen voorspellen mislukt: " + e.Message); }
+                }
+            }
+            finally { Interlocked.Exchange(ref _termsRunning, 0); }
+        });
     }
 
     // ------------------------------------------------------------------ lesmateriaal
@@ -251,7 +317,7 @@ public class Lesson
             {
                 var wav = Util.WavBytes(Util.Normalize(Util.ReadPcmFile(ChunkPath(seq))));
                 var t0 = DateTime.Now;
-                var text = Gemini.Generate(Config.Str("live_model"), Prompts.TranscribeParts(wav, Subject, Glossary, Context(seq)),
+                var text = Gemini.Generate(Config.Str("live_model"), Prompts.TranscribeParts(wav, Subject, Glossary, Context(seq), LanguageCode, ExpectedTerms),
                     thinking: 0, timeoutSec: 45, maxTokens: 1024, attempts: 2).GetAwaiter().GetResult();
                 lock (_lock)
                 {
@@ -385,7 +451,13 @@ public class Lesson
         {
             try
             {
-                if (!File.Exists(TranscriptPath)) await FinalTranscript();
+                if (!File.Exists(TranscriptPath))
+                {
+                    Progress("bezig", "Vaktermen voorspellen…");
+                    try { await PredictTerms(); }
+                    catch (Exception e) { Log.Write("vaktermen voorspellen mislukt: " + e.Message); }
+                    await FinalTranscript();
+                }
                 if (summary) await MakeSummary();
                 Progress("klaar", "Klaar");
             }
@@ -439,7 +511,7 @@ public class Lesson
                 try
                 {
                     txt = await WithNetRetry(() => Gemini.Generate(Config.Str("final_model"),
-                        Prompts.TranscribeParts(wav, Subject, Glossary), thinking: 1024, timeoutSec: 300, maxTokens: 32000), "Transcriptie");
+                        Prompts.TranscribeParts(wav, Subject, Glossary, "", LanguageCode, ExpectedTerms), thinking: 1024, timeoutSec: 300, maxTokens: 32000), "Transcriptie");
                     txt = Clean(txt, Glossary);
                 }
                 catch (Exception e)
@@ -564,6 +636,9 @@ public class Lesson
             Created = DateTime.TryParse(S("aangemaakt"), out var cr) ? cr : Directory.GetCreationTime(dir),
             State = S("status") is { Length: > 0 } st ? st : "gestopt",
             Glossary = string.Join("\n", L("woordenlijst")),
+            LanguageCode = S("taal") is { Length: > 0 } lc ? lc : Language.Default.Code,
+            ExpectedTerms = string.Join("\n", L("verwachte_termen")),
+            _termsKey = S("verwacht_voor"),
         };
         Directory.CreateDirectory(Path.Combine(dir, "stukken"));
         foreach (var x in (info["materiaal"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())

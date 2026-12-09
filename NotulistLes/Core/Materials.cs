@@ -326,4 +326,49 @@ public static class Materials
         }
         return (parts, list.Count == 0 ? "(geen)" : "\n" + string.Join("\n", list));
     }
+
+    /// <summary>
+    /// Lesmateriaal als hulp om de vaktaal te voorspellen: licht en snel, zonder PowerPoint en zonder opladen.
+    /// Tekst van dia's (met notities), Word en tekstbestanden; pdf's en foto's alleen als ze klein genoeg zijn.
+    /// </summary>
+    public static JsonArray TermsParts(string lessonDir, IReadOnlyList<Material> items, int maxChars = 40_000, long maxInline = 8_000_000)
+    {
+        var parts = new JsonArray();
+        var text = new StringBuilder();
+        long inline = 0;
+        foreach (var m in items)
+        {
+            var path = Path.Combine(lessonDir, "materiaal", m.File);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                switch (m.Kind)
+                {
+                    case "powerpoint":
+                        text.Append($"\n=== {m.File} ===\n");
+                        foreach (var s in ReadSlides(path))
+                            text.Append(s.Text).Append('\n').Append(s.Notes != "" ? s.Notes + "\n" : "");
+                        break;
+                    case "word":
+                        text.Append($"\n=== {m.File} ===\n").Append(DocxIO.ReadDocument(path)).Append('\n');
+                        break;
+                    case "tekst":
+                        text.Append($"\n=== {m.File} ===\n").Append(File.ReadAllText(path)).Append('\n');
+                        break;
+                    case "pdf" or "afbeelding":
+                        var len = new FileInfo(path).Length;
+                        if (inline + len > maxInline) break;
+                        inline += len;
+                        parts.Add(Gemini.Text($"=== {m.File} ==="));
+                        parts.Add(Gemini.Inline(Mime(path), File.ReadAllBytes(path)));
+                        break;
+                }
+            }
+            catch (Exception e) { Log.Write($"vaktermen: {m.File} niet gelezen: {e.Message}"); }
+            if (text.Length > maxChars) break;
+        }
+        if (text.Length > 0)
+            parts.Insert(0, Gemini.Text("LESMATERIAAL (tekst):" + (text.Length > maxChars ? text.ToString(0, maxChars) + "\n…" : text.ToString())));
+        return parts;
+    }
 }

@@ -23,7 +23,14 @@ Kies het vak in de lijst bovenaan, of typ een eigen vak. De lijst pas je aan bij
 Per vak onthoudt Notulist Les wat je invult bij **Over de les**:
 
 - **Leerkracht**: komt bovenaan de samenvatting.
-- **Vaktermen en namen**: woorden die vaak voorkomen (één per regel), bv. *Pythagoras*, *hypotenusa*, *passé composé*. Gemini schrijft ze dan juist.
+- **Vaktermen en namen**: woorden die vaak voorkomen (één per regel), bv. *Pythagoras*, *hypotenusa*, *passé composé*. Gemini schrijft ze dan altijd zo.
+- **Taal van de les**: *Nederlands of Engels (automatisch)* is de standaard. Gemini hoort zelf welke taal er gesproken wordt, ook als die wisselt (Engelse vaktermen of een Engelstalige gastspreker in een Nederlandstalige les). Kies *Engels* of *Nederlands* als een vak altijd in die taal gegeven wordt. De samenvatting komt in de taal van de les, tenzij je bij *Instellingen* een vaste taal kiest (bv. altijd Nederlands, ook voor Engelstalige lessen).
+
+## Vaktaal voorspellen
+
+Bij de start van de les voorspelt Gemini welke vaktermen en namen er waarschijnlijk zullen vallen. Het steunt daarvoor op het vak, het onderwerp, het niveau, de taal en het lesmateriaal (de tekst van de dia's, notities, Word, en kleine pdf's en foto's). Komt er tijdens de les materiaal bij, of pas je het onderwerp aan, dan voorspelt het opnieuw. Je ziet de lijst onder *Vaktermen en namen* (*Gemini verwacht ook ...*).
+
+Die lijst helpt de transcriptie om moeilijke woorden juist te schrijven. Het verschil met je eigen *Vaktermen en namen*: je eigen woorden worden altijd zo gespeld; de voorspelde woorden zijn alleen een hulp en worden niet in de tekst gezet als ze niet uitgesproken worden. Hoe vollediger het onderwerp en het lesmateriaal, hoe beter de voorspelling: voeg de PowerPoint dus best toe vóór je begint.
 
 Het **niveau** (bv. *3e middelbaar*, *1e bachelor*) geldt voor alle vakken. Gemini past de uitleg in de samenvatting erop aan.
 
@@ -88,7 +95,7 @@ Tandwiel rechtsboven of **Ctrl+,**:
 - **Gemini API-sleutel**: maak er een op https://aistudio.google.com/apikey. Zet facturering aan op dat Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te verbeteren. Met **Testen** controleer je de sleutel. Notulist Les en Notulist gebruiken dezelfde sleutel.
 - **Vakken**: één per regel; **Standaardlijst** zet de oorspronkelijke lijst terug.
 - **Microfoon** en **stiltewaarschuwing** (na hoeveel seconden zonder geluid).
-- **Voertaal** van de les en **schrijftaal** van de samenvatting (standaard dezelfde als de les).
+- **Standaard taal van de les** (voor een vak zonder eigen keuze) en **taal van de les-samenvatting** (standaard dezelfde als de les).
 - **Modellen**: voor de live-tekst, de eindtranscriptie en de samenvatting.
 - **Map** waar de lessen komen (standaard *Documenten\Notulist Les*).
 - **Wachten op netwerk**: hoe lang Notulist Les blijft proberen als het internet wegvalt.
