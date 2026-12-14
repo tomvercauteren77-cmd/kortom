@@ -105,3 +105,14 @@ Dat drukt de transcriptie en de les-samenvatting af en kopieert het Word-documen
 
 Omgevingsvariabelen voor tests: `KORTOM_FAKE`, `KORTOM_CONFIG`, `KORTOM_DATA`, `KORTOM_NO_HARDWARE`,
 `KORTOM_NO_POWERPOINT`.
+
+## Versies
+
+- **1.0.1 Geen audio of transcriptie meer kwijt** (overgenomen uit Notulist 2.8.6): afsluiten tijdens de opname schrijft
+  het lopende stuk (tot 30 s) nog weg. Lukt het wegschrijven van een stuk niet (schijf vol, map onbereikbaar), dan blijft
+  het in het geheugen (`Lesson.SaveUnsaved`), wordt het opnieuw geprobeerd en staat er een waarschuwing in beeld; de
+  eindverwerking wacht tot alles op schijf staat. De eindtranscriptie valt niet meer terug op live-tekst bij een fout in
+  de instellingen (`AiException.Setup`) of als geen enkel deel lukte. `transcriptie.md` en de stukken worden atomair
+  geschreven. Nieuw voor Kortom: `Gemini.Upload` blijft wachten bij een tijdelijke fout (429/5xx) tijdens de verwerking
+  door Google en gebruikt alleen een verwerkt bestand.
+- **1.0.0** eerste uitgave, gebaseerd op Notulist 2.8.5.
