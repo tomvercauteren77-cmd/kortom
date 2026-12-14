@@ -5,14 +5,29 @@ using System.Text.Json.Nodes;
 
 namespace Kortom;
 
-public class AiException(string message, bool transient = false) : Exception(message)
+public class AiException(string message, bool transient = false, bool setup = false) : Exception(message)
 {
     /// <summary>Netwerkfout, time-out of tijdelijke serverfout (429/5xx): later opnieuw proberen heeft zin.</summary>
     public bool Transient { get; } = transient;
 
+    /// <summary>
+    /// Fout in de instellingen (geen of ongeldige sleutel, geen toegang, onbekend model): elk volgend verzoek mislukt
+    /// net zo, dus terugvallen op iets anders heeft geen zin. De gebruiker moet eerst de instellingen aanpassen.
+    /// </summary>
+    public bool Setup { get; } = setup;
+
     public static bool IsTransient(Exception e) =>
         e is AiException { Transient: true } or HttpRequestException or TaskCanceledException ||
         e.InnerException is { } i && IsTransient(i);
+
+    public static bool IsSetup(Exception e) =>
+        e is AiException { Setup: true } || e.InnerException is { } i && IsSetup(i);
+
+    /// <summary>Ongeldige sleutel (400 API_KEY_INVALID), geen toegang (401/403) of onbekend model (404).</summary>
+    public static bool IsSetupStatus(HttpStatusCode code, string body) =>
+        code is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound ||
+        code == HttpStatusCode.BadRequest &&
+        (body.Contains("API_KEY_INVALID") || body.Contains("API key not valid", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Google Gemini via REST (generateContent).</summary>
@@ -22,6 +37,8 @@ public static class Gemini
     public static bool Fake => Environment.GetEnvironmentVariable("KORTOM_FAKE") == "1";
     /// <summary>Alleen voor tests (testmodus): doen alsof Gemini onbereikbaar is.</summary>
     public static volatile bool FakeOffline;
+    /// <summary>Alleen voor tests (testmodus): doen alsof de sleutel ongeldig is.</summary>
+    public static volatile bool FakeBadKey;
 
     public static JsonObject Text(string t) => new() { ["text"] = t };
 
@@ -46,7 +63,7 @@ public static class Gemini
             await Task.Delay(100, ct);
             return "https://example.invalid/files/testmodus-" + data.Length;
         }
-        var key = Keys.Gemini ?? throw new AiException("Geen Gemini API-sleutel. Vul hem in bij Instellingen.");
+        var key = Keys.Gemini ?? throw new AiException("Geen Gemini API-sleutel. Vul hem in bij Instellingen.", setup: true);
         try
         {
             // 1. resumable upload starten
@@ -64,8 +81,11 @@ public static class Gemini
             cts.CancelAfter(TimeSpan.FromMinutes(10));
             using var r1 = await Http.SendAsync(start, cts.Token);
             if (!r1.IsSuccessStatusCode)
-                throw new AiException($"Opladen starten: HTTP {(int)r1.StatusCode}: {Trunc(await r1.Content.ReadAsStringAsync(cts.Token), 300)}",
-                                      (int)r1.StatusCode is 429 or >= 500);
+            {
+                var b1 = await r1.Content.ReadAsStringAsync(cts.Token);
+                throw new AiException($"Opladen starten: HTTP {(int)r1.StatusCode}: {Trunc(b1, 300)}",
+                                      (int)r1.StatusCode is 429 or >= 500, AiException.IsSetupStatus(r1.StatusCode, b1));
+            }
             var uploadUrl = r1.Headers.TryGetValues("X-Goog-Upload-URL", out var v) ? v.First()
                             : throw new AiException("Opladen: geen upload-adres ontvangen");
             // 2. alles in één keer doorsturen en afsluiten
@@ -86,8 +106,23 @@ public static class Gemini
                 using var get = new HttpRequestMessage(HttpMethod.Get, $"https://generativelanguage.googleapis.com/v1beta/{name}");
                 get.Headers.Add("x-goog-api-key", key);
                 using var r3 = await Http.SendAsync(get, cts.Token);
-                state = JsonNode.Parse(await r3.Content.ReadAsStringAsync(cts.Token))?["state"]?.ToString();
+                var b3 = await r3.Content.ReadAsStringAsync(cts.Token);
+                if (!r3.IsSuccessStatusCode)
+                {
+                    // tijdelijke fout bij het opvragen: blijven wachten (binnen de time-out van 10 min) in plaats van
+                    // verder te gaan met een bestand dat nog niet klaar is
+                    if ((int)r3.StatusCode is 429 or >= 500)
+                    {
+                        Log.Write($"opladen: status opvragen gaf HTTP {(int)r3.StatusCode}, nieuwe poging");
+                        continue;
+                    }
+                    throw new AiException($"Opladen: status opvragen gaf HTTP {(int)r3.StatusCode}: {Trunc(b3, 300)}",
+                                          setup: AiException.IsSetupStatus(r3.StatusCode, b3));
+                }
+                state = JsonNode.Parse(b3)?["state"]?.ToString();
                 if (state == "FAILED") throw new AiException($"Google kon {displayName} niet verwerken.");
+                if (state is not ("ACTIVE" or "PROCESSING"))
+                    throw new AiException($"Google heeft {displayName} niet verwerkt (status {state ?? "onbekend"}).");
             }
             Log.Write($"opgeladen: {displayName} ({data.Length / 1024} kB) als {name}");
             return uri;
@@ -106,12 +141,13 @@ public static class Gemini
         {
             await Task.Delay(300, ct);
             if (FakeOffline) throw new AiException("Netwerkfout of time-out: (testmodus, offline)", true);
+            if (FakeBadKey) throw new AiException("HTTP 400: API key not valid (testmodus)", setup: true);
             if (fake != null) return fake;
             return parts.Any(p => p is JsonObject o && o["inlineData"]?["mimeType"]?.ToString() == "audio/wav")
                 ? "(testmodus) De leerkracht legt iets uit."
                 : "### In één oogopslag\n- (testmodus)";
         }
-        var key = Keys.Gemini ?? throw new AiException("Geen Gemini API-sleutel. Vul hem in bij Instellingen.");
+        var key = Keys.Gemini ?? throw new AiException("Geen Gemini API-sleutel. Vul hem in bij Instellingen.", setup: true);
         bool transient = false;
         var gen = new JsonObject { ["temperature"] = temperature, ["maxOutputTokens"] = maxTokens };
         if (thinking is int tb) gen["thinkingConfig"] = new JsonObject { ["thinkingBudget"] = tb };
@@ -149,7 +185,7 @@ public static class Gemini
                         await Task.Delay(TimeSpan.FromSeconds(3 * (attempt + 1) * (attempt + 1)), ct);
                         continue;
                     }
-                    throw new AiException(last, transient);
+                    throw new AiException(last, transient, AiException.IsSetupStatus(resp.StatusCode, txt));
                 }
                 var data = JsonNode.Parse(txt)!;
                 var cand = data["candidates"]?[0]
