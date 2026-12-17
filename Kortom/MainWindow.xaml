@@ -40,7 +40,7 @@
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
                 <Button x:Name="SettingsBtn" Click="Settings_Click"
-                        AutomationProperties.Name="Instellingen" ToolTipService.ToolTip="Instellingen: Gemini-sleutel, vakken, taal, modellen, opslagmap (Ctrl+,)">
+                        AutomationProperties.Name="Instellingen" ToolTipService.ToolTip="Instellingen: AI en sleutels, vakken, taal, modellen, bijwerken, opslagmap (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="16" />
                 </Button>
                 <Button x:Name="HelpBtn" Click="Help_Click"
