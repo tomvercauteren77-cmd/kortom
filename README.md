@@ -43,14 +43,35 @@ Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
 - **Les-samenvatting** (`Core\Prompts.cs`): In één oogopslag, Leerdoelen, Lesinhoud (met *(dia N)* en *(mondeling)*),
   Kernbegrippen (tabel), Voorbeelden en oefeningen, Dit benadrukte de leerkracht, Taken/toetsen/afspraken, Vragen uit
   de klas, Zelftest met antwoorden. Uitvoer: `lessamenvatting.md` en `Lessamenvatting - <titel>.docx`.
+- **Keuze van AI** (`Core\TextAi.cs`, `config.json` › `text_ai`): de transcriptie en de vaktaal blijven altijd bij
+  Gemini (Claude kan geen audio beluisteren; de opname gaat niet naar OpenAI). De samenvatting, de quiz en de antwoorden
+  kunnen ook met **Claude** (officiële Anthropic-SDK, adaptief denken, streaming, server-side fallback bij een weigering,
+  de leerstof in de prompt-cache bij vervolgvragen) of **ChatGPT** (OpenAI Responses API, `store: false`). Het lesmateriaal
+  gaat dan mee in de aanvraag zelf (samen tot 22 MB; pdf's, png/jpg/gif/webp); wat niet past, wordt vermeld en
+  overgeslagen, een PowerPoint gaat dan als tekst per dia.
+- **Oefenen** (`Core\Practice.cs`, tab *Oefenen*): 15 tot 30 flashcards en 10 tot 15 meerkeuzevragen met uitleg uit de
+  samenvatting, de transcriptie en de notities, als JSON bewaard in `oefenen.json`. Flashcards omdraaien en schudden,
+  quiz met score, export als tekst met tabs voor Anki of Quizlet.
+- **Vraag het Kortom** (`Core\Library.cs`, tab *Vraag het Kortom*): vragen over alle verwerkte lessen in de gegevensmap
+  (eventueel één vak). Alle samenvattingen en notities gaan mee; de transcripties van de lessen die het best bij de
+  eerste vraag passen (woorden uit de vraag, zeldzame woorden zwaarder) erbij, samen tot 400 000 tekens. De leerstof
+  wordt per gesprek één keer gekozen; antwoorden vermelden de les.
+- **Automatisch bijwerken** (`Core\Updater.cs`, `auto_update`): hoogstens één keer per dag
+  `api.github.com/repos/tomvercauteren77-cmd/kortom/releases/latest`; een nieuwere versie wordt opgehaald naar
+  `%LOCALAPPDATA%\Kortom\update`, alleen geïnstalleerd als de sha256 klopt met de `digest` van GitHub, en uitgepakt.
+  Bij het sluiten (of met *Bijwerken en herstarten*) start `install.ps1 -WaitPid <pid> [-Start]`: het wacht tot Kortom
+  dicht is, kopieert naast de oude map en wisselt dan pas, en schrijft `update\install.log`. Alleen een geïnstalleerde
+  Kortom (met `install.ps1` naast `Kortom.exe`) werkt zichzelf bij.
 - Overgenomen uit Notulist: live-transcriptie per stuk, eindtranscriptie in groepen van 3 minuten, wachten bij
   netwerkuitval, herstel na een crash, terugluisteren, transcriptie bewerken of opnieuw laten maken, audiobestand
   verwerken, licht/donker, handleiding.
 
 ## Modellen
 
-Standaard `gemini-2.5-flash` voor de live-tekst en `gemini-2.5-pro` voor de eindtranscriptie en de samenvatting
-(aanpasbaar bij Instellingen). Sleutel: omgevingsvariabele `GEMINI_API_KEY` van de gebruiker, dezelfde als Notulist.
+Standaard `gemini-2.5-flash` voor de live-tekst en `gemini-2.5-pro` voor de eindtranscriptie en de samenvatting;
+`claude-opus-5-5` (`claude_model`) en `gpt-5.5` (`openai_model`) als je Claude of ChatGPT kiest
+(aanpasbaar bij Instellingen). Sleutels: omgevingsvariabelen `GEMINI_API_KEY` (dezelfde als Notulist),
+`ANTHROPIC_API_KEY` en `OPENAI_API_KEY` van de gebruiker.
 Zet facturering aan op het Google-project: in het gratis abonnement gebruikt Google de invoer om zijn producten te
 verbeteren.
 
@@ -104,9 +125,14 @@ eventueel `--taal=en`. De voorspelde vaktermen worden mee afgedrukt.
 Dat drukt de transcriptie en de les-samenvatting af en kopieert het Word-document naar de testmap.
 
 Omgevingsvariabelen voor tests: `KORTOM_FAKE`, `KORTOM_CONFIG`, `KORTOM_DATA`, `KORTOM_NO_HARDWARE`,
-`KORTOM_NO_POWERPOINT`.
+`KORTOM_NO_POWERPOINT`, `KORTOM_UPDATE_URL` (andere bron voor nieuwe versies, ook een lokaal bestand).
 
 ## Versies
+
+- **1.1.0 Oefenen, vragen stellen, keuze van AI, automatisch bijwerken**: tab *Oefenen* met flashcards en een quiz per
+  les (export voor Anki/Quizlet); tab *Vraag het Kortom* over alle verwerkte lessen; samenvatting, quiz en antwoorden met
+  Gemini, Claude of ChatGPT (transcriptie blijft Gemini); nieuwe versies automatisch ophalen, nakijken (sha256) en
+  installeren bij het sluiten. `install.ps1` kopieert eerst naast de oude versie en wisselt dan pas.
 
 - **1.0.1 Geen audio of transcriptie meer kwijt** (overgenomen uit Notulist 2.8.6): afsluiten tijdens de opname schrijft
   het lopende stuk (tot 30 s) nog weg. Lukt het wegschrijven van een stuk niet (schijf vol, map onbereikbaar), dan blijft

@@ -11,6 +11,7 @@
     <Compile Include="..\Kortom\Core\*.cs" />
     <Compile Include="..\Kortom\Audio\*.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Anthropic" Version="13.22.0" />
     <None Include="testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

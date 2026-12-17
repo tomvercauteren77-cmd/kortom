@@ -657,9 +657,9 @@ public class Lesson
     public string SummaryPath => Path.Combine(Dir, SummaryKind + ".md");
 
     /// <summary>De volledige aanvraag voor de samenvatting: opdracht, lesmateriaal, notities en transcriptie.</summary>
-    public async Task<JsonArray> SummaryRequest(Action<string>? progress = null)
+    public async Task<JsonArray> SummaryRequest(Action<string>? progress = null, TextAi.Provider? ai = null)
     {
-        var (matParts, list) = await Materials.Prepare(Dir, GetMaterials(), progress);
+        var (matParts, list) = await Materials.Prepare(Dir, GetMaterials(), progress, ai ?? TextAi.Current);
         var parts = new JsonArray(Gemini.Text(Prompts.Summary(this, list)));
         foreach (var p in matParts) parts.Add(p!.DeepClone());
         parts.Add(Gemini.Text($"=== EIGEN NOTITIES VAN DE LEERLING ===\n{Prompts.Notes(this)}\n\n=== TRANSCRIPTIE VAN DE LES ===\n{TranscriptText()}"));
@@ -669,11 +669,10 @@ public class Lesson
     async Task MakeSummary()
     {
         Progress("bezig", "Lesmateriaal klaarzetten…");
-        var parts = await WithNetRetry(() => SummaryRequest(msg => Progress("bezig", msg)), "Lesmateriaal");
-        Progress("bezig", "Les-samenvatting schrijven…");
-        var text = await WithNetRetry(() => Gemini.Generate(Config.Str("summary_model"), parts,
-                                                            temperature: 0.3, thinking: 8192, timeoutSec: 600, maxTokens: 32000),
-                                      "Les-samenvatting");
+        var ai = TextAi.Current;
+        var parts = await WithNetRetry(() => SummaryRequest(msg => Progress("bezig", msg), ai), "Lesmateriaal");
+        Progress("bezig", $"Les-samenvatting schrijven met {ai.Name}…");
+        var text = await WithNetRetry(() => TextAi.Generate(AiTask.Summary, parts, provider: ai), "Les-samenvatting");
         text = Regex.Replace(text.Trim(), @"^(oké|ok|hier is|zeker)[^\n]*\n+", "", RegexOptions.IgnoreCase);
         text = Util.ApplyGlossary(text, Glossary);
         var meta = string.Join(" · ", new[] { Created.ToString("dd-MM-yyyy"), Teacher, Level }.Where(x => x.Trim() != ""));

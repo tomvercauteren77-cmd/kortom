@@ -75,6 +75,8 @@ public sealed partial class MainWindow : Window
         LoadDevices();
         RenderMaterials();
         _player.Stopped += () => OnUi("naluisteren", UpdatePlayerUi);
+        BuildPracticeTab();
+        BuildAskTab();
         _loading = false;
         HookTrace();
 
@@ -122,6 +124,7 @@ public sealed partial class MainWindow : Window
                       "en de samenvatting niet. Nu instellen?", "Instellingen openen", "Later"))
             await ShowSettings();
         await OfferRecovery();
+        await CheckForUpdate();
     }
 
     // ------------------------------------------------------------------ herstel na een crash
@@ -884,6 +887,7 @@ public sealed partial class MainWindow : Window
         Show(NewBtn, m != null && _stopped);
         Show(RetryBtn, m != null && _failed > 0);
         Show(TranscriptTools, canDoc && m!.Outputs.ContainsKey("transcriptie"));
+        RefreshPractice();
     }
 
     void UpdateTick()
@@ -1174,6 +1178,7 @@ public sealed partial class MainWindow : Window
         _player.Dispose();
         _help?.Close();
         _timer.Stop();
+        InstallUpdateOnClose();
         if (args.Cancel) Close();
     }
 }

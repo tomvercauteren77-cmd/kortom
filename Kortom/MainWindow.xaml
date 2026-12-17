@@ -16,6 +16,7 @@
             <RowDefinition Height="Auto" />   <!-- voorbereiding -->
             <RowDefinition Height="*" />      <!-- lesmateriaal, notities, transcriptie -->
             <RowDefinition Height="Auto" />   <!-- onderbalk -->
+            <RowDefinition Height="Auto" />   <!-- nieuwe versie -->
         </Grid.RowDefinitions>
 
         <!-- vak, onderwerp en microfoon; instellingen en help altijd rechts zichtbaar -->
@@ -282,6 +283,10 @@
                         <RichTextBlock x:Name="SummaryView" IsTextSelectionEnabled="True" FontSize="15" LineHeight="22" />
                     </ScrollViewer>
                 </TabViewItem>
+                <TabViewItem x:Name="TabPractice" Header="Oefenen" IsClosable="False"
+                             ToolTipService.ToolTip="Flashcards en een quiz over deze les" />
+                <TabViewItem x:Name="TabAsk" Header="Vraag het Kortom" IsClosable="False"
+                             ToolTipService.ToolTip="Vragen stellen over alle lessen die je met Kortom verwerkte" />
             </TabView>
         </Grid>
 
@@ -334,5 +339,6 @@
                 </Button>
             </StackPanel>
         </Grid>
+        <InfoBar x:Name="UpdateBar" Grid.Row="5" IsOpen="False" Severity="Informational" IsClosable="True" Margin="0,8,0,0" />
     </Grid>
 </Window>

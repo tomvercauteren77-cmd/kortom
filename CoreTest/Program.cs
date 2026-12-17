@@ -6,7 +6,10 @@ using Kortom;
 //   CoreTest --live <testmap> <les.wav> [materiaal...]
 //                                           echte les met Gemini (sleutel uit GEMINI_API_KEY): transcriptie en
 //                                           les-samenvatting; de samenvatting komt in <testmap>
+//   CoreTest --live-text <testmap> <gemini|claude|openai>
+//                                           samenvatting, quiz en vragen met die AI op een geschreven les (echte aanroepen)
 if (args.Length >= 3 && args[0] == "--live") return await Live(args[1], args[2], args[3..]);
+if (args.Length >= 3 && args[0] == "--live-text") return await LiveText(args[1], args[2]);
 
 var dir = args[0];
 int fails = 0;
@@ -132,6 +135,22 @@ Environment.SetEnvironmentVariable("KORTOM_NO_POWERPOINT", "1");
     Check(parts2.Count(p => p?["fileData"] != null) >= 1 && parts2.Count(p => p?["inlineData"] != null) >= 1,
           "Boven het budget: opladen via de Files API, kleine bestanden blijven in de aanvraag");
     Materials.InlineBudget = 14_000_000;
+    // Claude en ChatGPT: niets via de Files API van Google; wat niet past, gaat niet mee
+    var (pc, listC) = await Materials.Prepare(lesDir, items, ai: TextAi.Claude);
+    Check(pc.All(p => p?["fileData"] == null) && pc.Count(p => p?["inlineData"] != null) == 3 && listC.Contains("4 dia's"),
+          "Lesmateriaal voor Claude: alles in de aanvraag");
+    var blocks = TextAi.ClaudeBlocks(pc).Select(b => b.Json.GetProperty("type").GetString()).ToList();
+    Check(blocks.Contains("document") && blocks.Contains("image") && blocks.Contains("text"), "Omgezet voor Claude: " + string.Join(",", blocks.Distinct()));
+    var oc = TextAi.OpenAiContent(pc);
+    var ocTypes = oc.Select(x => x?["type"]?.ToString()).ToList();
+    Check(ocTypes.Contains("input_file") && ocTypes.Contains("input_image") && ocTypes.Contains("input_text")
+          && oc.First(x => x?["type"]?.ToString() == "input_file")!["file_data"]!.ToString().StartsWith("data:application/pdf;base64,"),
+          "Omgezet voor ChatGPT: " + string.Join(",", ocTypes.Distinct()));
+    File.WriteAllBytes(Path.Combine(mat, "groot.pdf"), new byte[23_000_000]);
+    var (pBig, listBig) = await Materials.Prepare(lesDir, [new("groot.pdf", "pdf"), new("cursus.pdf", "pdf")], ai: TextAi.OpenAI);
+    Check(listBig.Contains("groot.pdf (te groot om mee te sturen naar OpenAI ChatGPT") && pBig.Count(p => p?["inlineData"] != null) == 1,
+          "Te groot voor ChatGPT: overgeslagen en vermeld");
+    File.Delete(Path.Combine(mat, "groot.pdf"));
     var tp2 = Materials.TermsParts(lesDir, items);
     var tpText = string.Join("\n", tp2.Select(p => p?["text"]?.ToString()).Where(t => t != null));
     Check(tpText.Contains("LESMATERIAAL (tekst)") && tpText.Contains("schuine zijde") && tpText.Contains("zeker op de toets")
@@ -219,6 +238,40 @@ byte[] Noise(int sec)
     Check(o.LanguageCode == Language.Auto && o.ExpectedTerms == l.ExpectedTerms && swo.ElapsedMilliseconds < 200,
           "Les openen: taal en voorspelde vaktaal terug (niet opnieuw voorspeld)");
     Check(Lesson.Recent().Any(r => r.Dir == l.Dir && r.Title.StartsWith("Wiskunde")), "Recente lessen");
+
+    // quiz en flashcards
+    var ps = await Practice.Make(o);
+    var back = Practice.Load(o.Dir);
+    Check(ps.Cards.Count == 2 && ps.Quiz.Count == 2 && back is { Quiz.Count: 2 } && back.Quiz[0].Answer == 0 && back.Ai == "Google Gemini",
+          "Quiz en flashcards gemaakt en bewaard in oefenen.json");
+    Check(Practice.Request(o)[0]!["text"]!.ToString().Contains("\"juist\"") && Practice.ToTsv(ps).Split('\n')[0] == "Stelling van Pythagoras\tIn een rechthoekige driehoek: a² + b² = c².",
+          "Quiz-opdracht en export voor Anki/Quizlet");
+    var pp = Practice.Parse("```json\n{\"flashcards\":[{\"voorkant\":\"a\",\"achterkant\":\"b\"},{\"voorkant\":\"\"}],\"quiz\":[{\"vraag\":\"q\",\"opties\":[\"x\",\"y\"],\"juist\":5}]}\n```");
+    Check(pp.Cards.Count == 1 && pp.Quiz.Count == 0, "Quiz lezen: tussen ```, onvolledige kaarten en vragen vallen weg");
+    Config.Set("text_ai", "claude");
+    await Practice.Make(o);
+    Check(TextAi.LastRequest is JsonArray la && la.All(x => x?.ToString() == "text") && Practice.Load(o.Dir)?.Ai == "Anthropic Claude",
+          "Met Claude: aanvraag omgezet, oefenen.json vermeldt Claude");
+    Config.Set("text_ai", "gemini");
+
+    // vragen over alle lessen
+    var docs = Library.Load();
+    Check(docs.Any(d => d.Dir == l.Dir && d.Summary.Contains("In één oogopslag")), $"Verwerkte lessen gevonden ({docs.Count})");
+    File.WriteAllText(Path.Combine(l.Dir, "lessamenvatting.md"), "# Wiskunde\n\nDe stelling van Pythagoras: a² + b² = c² in een rechthoekige driehoek.");
+    var other = Path.Combine(Config.DataDir, "2026-12-01 Geschiedenis");
+    Directory.CreateDirectory(other);
+    File.WriteAllText(Path.Combine(other, "info.json"), "{\"titel\":\"Franse Revolutie\",\"vak\":\"Geschiedenis\",\"aangemaakt\":\"2026-12-01T10:00:00\"}");
+    File.WriteAllText(Path.Combine(other, "lessamenvatting.md"), "# Geschiedenis\n\nIn 1789 begon de Franse Revolutie met de bestorming van de Bastille.");
+    File.WriteAllText(Path.Combine(other, "transcriptie.md"), "# Transcriptie\n\n**[00:00]**\nDe Bastille werd bestormd op 14 juli 1789.");
+    docs = Library.Load();
+    var (ctx, used, full) = Library.BuildContext(docs, "Wanneer werd de Bastille bestormd?");
+    Check(used.Count == docs.Count && full.Count == 1 && full[0].Subject == "Geschiedenis" && ctx.Contains("14 juli 1789") && ctx.Contains("a² + b²"),
+          "Vraag: alle samenvattingen mee, de transcriptie van de passende les erbij");
+    var (ctx2, used2, _) = Library.BuildContext(docs, "Bastille", budget: 300);
+    Check(used2.Count == 1 && used2[0].Subject == "Geschiedenis" && !ctx2.Contains("Pythagoras"), "Te weinig plaats: de best passende les eerst");
+    Check(Library.Load("Geschiedenis").Count == 1 && Library.Subjects(docs).SequenceEqual(["Geschiedenis", "Wiskunde"]), "Vragen per vak");
+    var ans = await Library.Ask(Library.System(ctx, used.Count, 0), [("eerste vraag", "eerste antwoord")], "En de stelling?");
+    Check(ans.Contains("Pythagoras") && Library.System(ctx, 2, 0).Contains("uit welke les"), "Antwoord met bron");
 }
 
 // 10. Netwerk weg, crash en herstel
@@ -351,6 +404,45 @@ if (Hardware("Microfoon en afspelen"))
     catch (Exception e) { Check(false, "Afspelen: " + e.Message); }
 }
 
+// 13. Automatisch bijwerken (met een nagemaakte release in een lokaal bestand)
+{
+    var rel = Path.Combine(dir, "release");
+    var stage = Path.Combine(rel, "stage", "Kortom-9.9.9");
+    Directory.CreateDirectory(Path.Combine(stage, "app"));
+    File.WriteAllText(Path.Combine(stage, "app", "Kortom.exe"), "test");
+    File.WriteAllText(Path.Combine(stage, "install.ps1"), "# test");
+    var zip = Path.Combine(rel, "Kortom-9.9.9-win-x64.zip");
+    File.Delete(zip);
+    System.IO.Compression.ZipFile.CreateFromDirectory(Path.Combine(rel, "stage"), zip);
+    var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(zip))).ToLowerInvariant();
+    var feed = Path.Combine(rel, "latest.json");
+    void Feed(string tag, string digest) => File.WriteAllText(feed, new JsonObject
+    {
+        ["tag_name"] = tag, ["draft"] = false, ["prerelease"] = false, ["body"] = "Nieuw",
+        ["assets"] = new JsonArray(new JsonObject
+        {
+            ["name"] = "Kortom-9.9.9-win-x64.zip", ["size"] = new FileInfo(zip).Length, ["digest"] = digest, ["browser_download_url"] = zip,
+        }),
+    }.ToJsonString());
+    Environment.SetEnvironmentVariable("KORTOM_UPDATE_URL", feed);
+    Feed("v9.9.9", "sha256:" + sha);
+    Check(Updater.Due() && Config.Bool("auto_update"), "Bijwerken: standaard aan, eerste keer zoeken");
+    var up = await Updater.Check(new Version(1, 1, 0));
+    Check(up is { } && up.Version == new Version(9, 9, 9) && up.Sha256 == sha && !Updater.Due(), "Nieuwere versie gevonden, één keer per dag");
+    Check(await Updater.Check(new Version(9, 9, 9)) is null, "Zelfde versie: niets te doen");
+    var instDir = await Updater.Download(up!);
+    Check(File.Exists(Path.Combine(instDir, "install.ps1")) && File.Exists(Path.Combine(instDir, "app", "Kortom.exe")), "Opgehaald, nagekeken en uitgepakt");
+    Check(Updater.Pending() is { } pend && pend.Version == new Version(9, 9, 9), "Klaar om te installeren (ook na een herstart)");
+    Feed("v9.9.10", "sha256:" + new string('0', 64));
+    var bad = await Updater.Check(new Version(1, 1, 0));
+    string? err = null;
+    try { await Updater.Download(bad! with { Version = new Version(9, 9, 10) }); } catch (Exception e) { err = e.Message; }
+    Check(err != null && err.Contains("Controlesom klopt niet"), "Verkeerde controlesom: niet geïnstalleerd");
+    Feed("v9.9.11", "");
+    Check(await Updater.Check(new Version(1, 1, 0)) is null, "Zonder controlesom: niet installeren");
+    Environment.SetEnvironmentVariable("KORTOM_UPDATE_URL", null);
+}
+
 Console.WriteLine(fails == 0 ? "\nALLES OK" : $"\n{fails} FOUT(EN)");
 return fails;
 
@@ -394,4 +486,67 @@ static async Task<int> Live(string dir, string wavPath, string[] materials)
     Console.WriteLine("\n===== LES-SAMENVATTING =====\n" + l.SummaryText());
     if (l.Outputs.TryGetValue(Lesson.SummaryKind, out var docx)) File.Copy(docx, Path.Combine(dir, Path.GetFileName(docx)), true);
     return f.Status == "klaar" ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------- samenvatting, quiz en vragen met een echte AI
+static async Task<int> LiveText(string dir, string ai)
+{
+    Environment.SetEnvironmentVariable("KORTOM_FAKE", null);
+    Environment.SetEnvironmentVariable("KORTOM_NO_POWERPOINT", "1");
+    Environment.SetEnvironmentVariable("KORTOM_CONFIG", Path.Combine(dir, "config.json"));
+    Environment.SetEnvironmentVariable("KORTOM_DATA", Path.Combine(dir, "data"));
+    Config.Set("text_ai", ai);
+    Console.WriteLine($"AI: {TextAi.Current.Name} ({TextAi.Model(TextAi.Current)}), sleutel {Keys.Describe(TextAi.Key(TextAi.Current))}");
+    var pptx = Path.Combine(AppContext.BaseDirectory, "testdata", "pythagoras.pptx");
+    async Task<Lesson> Make(string title, string subject, string lang, string transcript, bool material)
+    {
+        var l = new Lesson(title, subject, "", "3e middelbaar", "", lang);
+        if (material) l.AddMaterial(pptx);
+        File.WriteAllText(l.TranscriptPath, "# Transcriptie\n\n" + transcript);
+        var t0 = DateTime.Now;
+        var parts = await l.SummaryRequest();
+        var text = await TextAi.Generate(AiTask.Summary, parts);
+        File.WriteAllText(l.SummaryPath, $"# {subject}: {title}\n\n" + text);
+        Console.WriteLine($"\n===== SAMENVATTING {title} ({(DateTime.Now - t0).TotalSeconds:0} s, {text.Length} tekens) =====\n{text[..Math.Min(1800, text.Length)]}\n…");
+        return l;
+    }
+    var wis = await Make("Pythagoras", "Wiskunde", "nl-BE", """
+        **[00:00]**
+        Goedemorgen. Vandaag beginnen we aan de stelling van Pythagoras. Neem jullie cursus op pagina 52.
+        We werken altijd in een rechthoekige driehoek. De zijde tegenover de rechte hoek noemen we de schuine zijde of de hypotenusa, die noemen we c. De twee andere zijden zijn de rechthoekszijden a en b.
+        De stelling zegt: a kwadraat plus b kwadraat is gelijk aan c kwadraat. Dit moeten jullie zeker kennen, dat komt op de toets van volgende week vrijdag.
+        **[03:10]**
+        Een voorbeeld. De rechthoekszijden zijn 3 en 4 centimeter. Dan is c kwadraat gelijk aan 9 plus 16, dat is 25, dus c is de vierkantswortel van 25, 5 centimeter.
+        Een leerling vraagt: werkt dat ook in een gewone driehoek? Nee, let op, alleen in een rechthoekige driehoek.
+        Omgekeerd: als a² + b² = c², dan is de driehoek rechthoekig. Dat is de omgekeerde stelling.
+        **[07:45]**
+        Huiswerk: oefeningen 1 tot 6 op pagina 54, tegen donderdag.
+        """, true);
+    var eco = await Make("Price elasticity", "Economics", "en", """
+        **[00:00]**
+        Good morning everyone. Today we look at price elasticity of demand. It measures how much the quantity demanded changes when the price changes.
+        The formula is the percentage change in quantity demanded divided by the percentage change in price.
+        If the absolute value is larger than one, demand is elastic. Smaller than one: inelastic. Think of petrol or medicines: inelastic, people keep buying.
+        **[04:20]**
+        Example: the price of cinema tickets rises by 10 percent and the number of tickets sold falls by 20 percent. Elasticity is minus 2, so elastic.
+        Remember this for the exam: luxury goods and goods with many substitutes tend to be elastic.
+        """, false);
+
+    var t1 = DateTime.Now;
+    var ps = await Practice.Make(wis);
+    Console.WriteLine($"\n===== OEFENEN ({(DateTime.Now - t1).TotalSeconds:0} s): {ps.Cards.Count} flashcards, {ps.Quiz.Count} vragen =====");
+    foreach (var c in ps.Cards.Take(4)) Console.WriteLine($"  [{c.Front}] -> {c.Back}");
+    foreach (var q in ps.Quiz.Take(3)) Console.WriteLine($"  {q.Question}\n    {string.Join(" | ", q.Options.Select((o, i) => (i == q.Answer ? "*" : "") + o))}\n    uitleg: {q.Explanation}");
+    var answers = ps.Quiz.GroupBy(q => q.Answer).OrderBy(g => g.Key).Select(g => $"{(char)('A' + g.Key)}:{g.Count()}");
+    Console.WriteLine("  juiste antwoorden per plaats: " + string.Join(" ", answers));
+
+    var docs = Library.Load();
+    foreach (var question in new[] { "Wanneer is de toets over Pythagoras en wat moet ik zeker kennen?", "What makes demand elastic? Geef een voorbeeld uit de les." })
+    {
+        var (ctx, used, full) = Library.BuildContext(docs, question);
+        var t2 = DateTime.Now;
+        var a = await Library.Ask(Library.System(ctx, used.Count, 0), [], question);
+        Console.WriteLine($"\n===== VRAAG ({(DateTime.Now - t2).TotalSeconds:0} s, {used.Count} lessen, {full.Count} met transcriptie): {question}\n{a}");
+    }
+    return ps.Cards.Count > 0 && ps.Quiz.Count > 0 ? 0 : 1;
 }

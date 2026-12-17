@@ -17,7 +17,7 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <Product>Kortom</Product>
     <SatelliteResourceLanguages>nl;en</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\kortom.ico</ApplicationIcon>
@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <!-- alleen WinUI (zonder de AI/ML/Search-onderdelen van het volledige pakket: scheelt ~60 MB) -->
+    <PackageReference Include="Anthropic" Version="13.22.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.6.5" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <!-- naluisteren van de opname (WASAPI) -->

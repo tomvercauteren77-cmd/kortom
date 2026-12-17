@@ -1,6 +1,6 @@
 # Kortom: handleiding
 
-Kortom neemt een les op, maakt er een transcriptie van en schrijft daarna een **les-samenvatting** om mee te studeren, als Word-document. Het lesmateriaal van de leerkracht (PowerPoint, pdf, Word, foto's van het bord) wordt erin verwerkt. Alles gebeurt met Google Gemini.
+Kortom neemt een les op, maakt er een transcriptie van en schrijft daarna een **les-samenvatting** om mee te studeren, als Word-document. Het lesmateriaal van de leerkracht (PowerPoint, pdf, Word, foto's van het bord) wordt erin verwerkt. Daarna kun je **oefenen** met flashcards en een quiz, en **vragen stellen** over alles wat je tot nu toe leerde. De transcriptie gebeurt met Google Gemini; de samenvatting, de quiz en de antwoorden kunnen ook met Claude of ChatGPT.
 
 Druk op F1 (of klik **?** rechtsboven) om deze handleiding te openen. Het **ⓘ**-knopje ernaast toont *Over Kortom*.
 
@@ -62,7 +62,7 @@ Grote bestanden (samen meer dan 14 MB) worden eerst opgeladen naar Google; dat d
 
 ## De les-samenvatting
 
-Na **Les afsluiten** maakt Gemini eerst een nauwkeurige transcriptie van de hele les en schrijft daarna de samenvatting:
+Na **Les afsluiten** maakt Gemini eerst een nauwkeurige transcriptie van de hele les; daarna schrijft de gekozen AI (zie *Welke AI?*) de samenvatting:
 
 - **In één oogopslag**: de kern in een paar punten.
 - **Leerdoelen**: wat je na de les moet kunnen.
@@ -75,6 +75,37 @@ Na **Les afsluiten** maakt Gemini eerst een nauwkeurige transcriptie van de hele
 - **Zelftest**: vragen om jezelf te overhoren, met de antwoorden onderaan.
 
 Wil je een nieuwe samenvatting (bv. na extra materiaal of een verbeterde transcriptie), klik dan **Maak les-samenvatting opnieuw**.
+
+## Oefenen: quiz en flashcards
+
+In het tabblad **Oefenen** klik je na de les op **Maak quiz en flashcards**. Kortom maakt dan uit de samenvatting, de transcriptie en je notities:
+
+- **Flashcards** (15 tot 30): klik op de kaart (of **Omdraaien**) om het antwoord te zien. **Schudden** zet ze in een andere volgorde.
+- **Quiz** (10 tot 15 meerkeuzevragen): kies een antwoord en klik **Controleer**. Je ziet meteen of het juist is, met uitleg. Op het einde krijg je je score.
+
+Ze worden bewaard in de map van de les (*oefenen.json*), dus je kunt later verder oefenen. Met **Flashcards exporteren…** bewaar je de kaarten als tekstbestand voor **Anki** (Bestand › Importeren) of **Quizlet** (Importeren; tussen term en definitie: *Tab*, tussen kaarten: *Nieuwe regel*).
+
+## Vraag het Kortom
+
+In het tabblad **Vraag het Kortom** stel je vragen over **alle lessen** die je al met Kortom verwerkte, bv. *Wat is het verschil tussen mitose en meiose?* of *Welke toetsen staan er deze maand gepland?* Kortom geeft de AI alle samenvattingen mee, en van de lessen die het best bij je vraag passen ook de volledige transcriptie. In het antwoord staat uit welke les het komt.
+
+- Kies bovenaan een **vak** om alleen de lessen van dat vak te gebruiken.
+- Je kunt doorvragen: het gesprek wordt onthouden tot je op **Nieuw gesprek** klikt.
+- Staat het antwoord niet in je lessen, dan zegt de AI dat eerlijk.
+
+## Welke AI?
+
+De **transcriptie** gebeurt altijd met **Google Gemini**: Claude kan geen audio beluisteren, en de opname van je les gaat niet naar OpenAI. De **samenvatting**, de **quiz en flashcards** en de antwoorden bij **Vraag het Kortom** kan ook een andere AI maken. Kies bij *Instellingen* › *AI*:
+
+- **Google Gemini** (standaard): je hebt alleen de Gemini-sleutel nodig.
+- **Anthropic Claude**: sterk in heldere uitleg en lange teksten. Sleutel op https://platform.claude.com/settings/keys.
+- **OpenAI ChatGPT**: sleutel op https://platform.openai.com/api-keys.
+
+Claude en ChatGPT rekenen per gebruik af via een ontwikkelaarsaccount; een gewoon Claude- of ChatGPT-abonnement telt daarvoor niet. Heel grote pdf's (samen meer dan ongeveer 20 MB) gaan bij Claude en ChatGPT niet mee; de samenvatting vermeldt dan welk bestand ontbrak. Een PowerPoint die te groot is, gaat dan mee als tekst per dia.
+
+## Bijwerken
+
+Kortom kijkt hoogstens één keer per dag of er een nieuwe versie is. Is die er, dan haalt het ze op en controleert het of het bestand echt is (controlesom). Onderaan verschijnt dan **Kortom x.y is klaar**: klik **Bijwerken en herstarten**, of sluit Kortom gewoon; de nieuwe versie wordt dan geïnstalleerd en je hebt ze de volgende keer. Tijdens een opname gebeurt er niets. Je lessen en instellingen blijven staan. Uitzetten kan bij *Instellingen* › *Bijwerken*, en daar kun je ook meteen zoeken.
 
 ## Transcriptie verbeteren
 
@@ -92,11 +123,13 @@ Sluit je de app tijdens een opname (of valt de laptop uit), dan vraagt Kortom bi
 
 Tandwiel rechtsboven of **Ctrl+,**:
 
-- **Gemini API-sleutel**: maak er een op https://aistudio.google.com/apikey. Zet facturering aan op dat Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te verbeteren. Met **Testen** controleer je de sleutel. Kortom en Notulist gebruiken dezelfde sleutel.
+- **AI**: welke AI de samenvatting, de quiz en de antwoorden maakt (zie *Welke AI?*).
+- **Sleutels** voor Gemini, Claude en ChatGPT. Gemini: maak er een op https://aistudio.google.com/apikey. Zet facturering aan op dat Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te verbeteren. Met **Testen** controleer je de sleutel. Kortom en Notulist gebruiken dezelfde sleutel.
 - **Vakken**: één per regel; **Standaardlijst** zet de oorspronkelijke lijst terug.
 - **Microfoon** en **stiltewaarschuwing** (na hoeveel seconden zonder geluid).
 - **Standaard taal van de les** (voor een vak zonder eigen keuze) en **taal van de les-samenvatting** (standaard Nederlands; of *Zelfde als de les*).
-- **Modellen**: voor de live-tekst, de eindtranscriptie en de samenvatting.
+- **Modellen**: van Gemini voor de live-tekst, de eindtranscriptie en de samenvatting; van Claude en ChatGPT.
+- **Bijwerken**: automatisch bijwerken aan of uit, en **Nu zoeken naar een nieuwe versie**.
 - **Map** waar de lessen komen (standaard *Documenten\Kortom*).
 - **Wachten op netwerk**: hoe lang Kortom blijft proberen als het internet wegvalt.
 
@@ -105,7 +138,7 @@ Tandwiel rechtsboven of **Ctrl+,**:
 Elke les krijgt een eigen map in *Documenten\Kortom*, bv. *2026-12-09 0830 Wiskunde - Pythagoras*:
 
 - *Lessamenvatting - ....docx* en *lessamenvatting.md*
-- *transcriptie.md*, *notities.md*
+- *transcriptie.md*, *notities.md*, *oefenen.json* (quiz en flashcards)
 - *materiaal\*: je lesmateriaal (en de pdf van de PowerPoint)
 - *opname.wav* en *stukken\*: de opname
 - *info.json*: vak, leerkracht, niveau, materiaal

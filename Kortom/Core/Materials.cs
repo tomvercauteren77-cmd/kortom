@@ -202,21 +202,30 @@ public static class Materials
     // ------------------------------------------------------------------ klaarzetten voor Gemini
     /// <summary>
     /// Het lesmateriaal als delen voor de aanvraag, met een korte lijst voor de opdracht. Grote bestanden gaan via de
-    /// Files API. <paramref name="progress"/> krijgt een korte melding per stap.
+    /// Files API van Google. <paramref name="progress"/> krijgt een korte melding per stap. <paramref name="ai"/>: voor welke
+    /// AI (standaard Gemini). Claude en ChatGPT krijgen alles in de aanvraag zelf; wat daar niet meer in past, gaat niet
+    /// mee (een PowerPoint dan als tekst per dia).
     /// </summary>
     public static async Task<(JsonArray Parts, string List)> Prepare(string lessonDir, IReadOnlyList<Material> items,
-                                                                     Action<string>? progress = null)
+                                                                     Action<string>? progress = null, TextAi.Provider? ai = null)
     {
+        ai ??= TextAi.Gemini_;
+        var gemini = ai == TextAi.Gemini_;
         var parts = new JsonArray();
         var list = new List<string>();
         long inline = 0;
         int slideImages = 0;
         var seen = new HashSet<string>();
         var dir = Path.Combine(lessonDir, "materiaal");
+        var tooBig = $" (te groot om mee te sturen naar {ai.Name}: niet gebruikt)";
+
+        // past dit bestand nog in de aanvraag? (bij Gemini altijd: grote bestanden gaan via de Files API)
+        bool Fits(string mime, long size) =>
+            gemini || TextAi.Accepts(ai, mime, size) && inline + size <= TextAi.InlineBudget(ai);
 
         async Task AddBinary(string mime, byte[] data, string name)
         {
-            if (data.Length <= InlineMax && inline + data.Length <= InlineBudget)
+            if (!gemini || data.Length <= InlineMax && inline + data.Length <= InlineBudget)
             {
                 inline += data.Length;
                 parts.Add(Gemini.Inline(mime, data));
@@ -242,10 +251,18 @@ public static class Materials
             switch (m.Kind)
             {
                 case "pdf":
+                {
+                    var size = new FileInfo(path).Length;
+                    if (!Fits("application/pdf", size))
+                    {
+                        list.Add($"{n}. {m.File}{tooBig}");
+                        break;
+                    }
                     list.Add($"{n}. {m.File} (pdf; \"p. N\" = pagina N)");
                     parts.Add(Gemini.Text(head));
                     await AddBinary("application/pdf", await File.ReadAllBytesAsync(path), m.File);
                     break;
+                }
 
                 case "powerpoint":
                 {
@@ -264,7 +281,7 @@ public static class Materials
                         catch (Exception e) { Log.Write($"{m.File} uitlezen: {e.Message}"); }
                     }
                     var notes = string.Join("\n\n", slides.Where(s => s.Notes != "").Select(s => $"Dia {s.No}:\n{s.Notes}"));
-                    if (why is null)
+                    if (why is null && Fits("application/pdf", new FileInfo(pdf).Length))
                     {
                         // verborgen dia's staan niet in de pdf: dan zeggen welke pagina welke dia is
                         var contiguous = slides.Count == 0 || slides.Select((s, i) => s.No == i + 1).All(x => x);
@@ -288,14 +305,14 @@ public static class Materials
                             foreach (var (mime, data) in s.Images)
                             {
                                 // logo's en pictogrammen (klein, of op elke dia hetzelfde) niet telkens opnieuw
-                                if (data.Length < 8_000 || slideImages >= MaxSlideImages) continue;
+                                if (data.Length < 8_000 || slideImages >= MaxSlideImages || !Fits(mime, data.Length)) continue;
                                 if (!seen.Add(Convert.ToHexString(SHA1.HashData(data)))) continue;
                                 slideImages++;
                                 await AddBinary(mime, data, $"{m.File} dia {s.No}");
                             }
                         }
                     }
-                    else list.Add($"{n}. {m.File} (kon niet gelezen worden: {why})");
+                    else list.Add($"{n}. {m.File} (kon niet gelezen worden: {why ?? "te groot"})");
                     break;
                 }
 
@@ -309,10 +326,18 @@ public static class Materials
                 }
 
                 case "afbeelding":
+                {
+                    var mime = Mime(path);
+                    if (!Fits(mime, new FileInfo(path).Length))
+                    {
+                        list.Add($"{n}. {m.File}{(TextAi.Accepts(ai, mime, 0) ? tooBig : $" ({ai.Name} kan dit soort afbeelding niet lezen: niet gebruikt)")}");
+                        break;
+                    }
                     list.Add($"{n}. {m.File} ({Label(m)})");
                     parts.Add(Gemini.Text(head));
-                    await AddBinary(Mime(path), await File.ReadAllBytesAsync(path), m.File);
+                    await AddBinary(mime, await File.ReadAllBytesAsync(path), m.File);
                     break;
+                }
 
                 default:
                 {

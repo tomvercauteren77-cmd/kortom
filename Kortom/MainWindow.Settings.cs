@@ -41,51 +41,58 @@ public sealed partial class MainWindow
             return r;
         }
 
-        // ---------------------------------------------------------------- Gemini-sleutel
-        Section("Gemini API-sleutel");
-        Hint("Bewaard als Windows-omgevingsvariabele van deze gebruiker (GEMINI_API_KEY, dezelfde als Notulist), niet in een bestand. " +
-             "Een bewaarde sleutel wordt nooit getoond; typ een nieuwe om hem te vervangen." +
+        // ---------------------------------------------------------------- AI en sleutels
+        Section("AI");
+        Hint("De transcriptie gebeurt altijd met Google Gemini (Claude kan geen audio beluisteren; de opname gaat niet naar OpenAI). " +
+             "De les-samenvatting, de quiz en flashcards en de antwoorden bij \"Vraag het Kortom\" maakt de AI die je hier kiest.");
+        var aiBox = new ComboBox { Header = "Samenvatting, quiz en vragen met", Width = 380, ItemsSource = TextAi.All.Select(p => p.Name).ToList() };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(aiBox, "TextAi");
+        aiBox.SelectedIndex = Array.IndexOf(TextAi.All, TextAi.Current);
+        panel.Children.Add(aiBox);
+        Hint("Sleutels worden bewaard als Windows-omgevingsvariabelen van deze gebruiker (GEMINI_API_KEY, dezelfde als Notulist; " +
+             "ANTHROPIC_API_KEY; OPENAI_API_KEY), niet in een bestand. Een bewaarde sleutel wordt nooit getoond; typ een nieuwe om hem te vervangen." +
              (Keys.ProcessOnly ? " (Testmodus: de sleutel blijft alleen in dit proces.)" : ""));
-        string? newKey = null;
-        bool keyChanged = false;
-        var box = new PasswordBox { Header = "Sleutel", Width = 380, PlaceholderText = "plak hier een nieuwe sleutel" };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "Key_GEMINI_API_KEY");
-        var state = new TextBlock { Foreground = secondary, FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        void ShowState() => state.Text = keyChanged
-            ? (newKey is null ? "wordt verwijderd bij Bewaren" : "nieuwe sleutel, wordt bewaard bij Bewaren")
-            : "Huidige sleutel: " + Keys.Describe(Keys.Gemini);
-        var test = new Button { Content = "Testen", VerticalAlignment = VerticalAlignment.Bottom };
-        var del = new Button { Content = "Verwijderen", VerticalAlignment = VerticalAlignment.Bottom };
-        box.PasswordChanged += (_, _) =>
+        // per AI: nieuwe sleutel (null = verwijderen), alleen als er iets veranderde
+        var keyChanges = new Dictionary<TextAi.Provider, string?>();
+        foreach (var prov in TextAi.All)
         {
-            keyChanged = box.Password.Trim() != "";
-            newKey = keyChanged ? box.Password.Trim() : null;
+            var p = prov;
+            var box = new PasswordBox { Header = $"{p.Name}-sleutel", Width = 380, PlaceholderText = "plak hier een nieuwe sleutel" };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "Key_" + p.KeyVar);
+            var state = new TextBlock { Foreground = secondary, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            void ShowState() => state.Text = keyChanges.TryGetValue(p, out var k)
+                ? (k is null ? "wordt verwijderd bij Bewaren" : "nieuwe sleutel, wordt bewaard bij Bewaren")
+                : "Huidige sleutel: " + Keys.Describe(TextAi.Key(p)) + (p == TextAi.Gemini_ ? " (altijd nodig voor de transcriptie)" : "");
+            var test = new Button { Content = "Testen", VerticalAlignment = VerticalAlignment.Bottom };
+            var del = new Button { Content = "Verwijderen", VerticalAlignment = VerticalAlignment.Bottom };
+            box.PasswordChanged += (_, _) =>
+            {
+                if (box.Password.Trim() != "") keyChanges[p] = box.Password.Trim();
+                else if (keyChanges.TryGetValue(p, out var k) && k != null) keyChanges.Remove(p);
+                ShowState();
+            };
+            test.Click += async (_, _) =>
+            {
+                var key = box.Password.Trim() is { Length: > 0 } typed ? typed : TextAi.Key(p);
+                if (key is null) { state.Text = "Geen sleutel om te testen."; return; }
+                test.IsEnabled = false;
+                state.Text = "Testen…";
+                var err = await TextAi.CheckKey(p, key);
+                state.Text = err is null ? "✓ De sleutel werkt." : "⚠ " + err;
+                test.IsEnabled = true;
+            };
+            del.Click += (_, _) =>
+            {
+                box.Password = "";
+                keyChanges[p] = null;
+                ShowState();
+            };
+            panel.Children.Add(Row(box, test, del));
+            panel.Children.Add(Row(state, new HyperlinkButton { Content = "Sleutel aanmaken", NavigateUri = new Uri(p.KeyUrl), Padding = new Thickness(0) }));
             ShowState();
-        };
-        test.Click += async (_, _) =>
-        {
-            var key = box.Password.Trim() is { Length: > 0 } typed ? typed : Keys.Gemini;
-            if (key is null) { state.Text = "Geen sleutel om te testen."; return; }
-            test.IsEnabled = false;
-            state.Text = "Testen…";
-            var err = await Gemini.CheckKey(key);
-            state.Text = err is null ? "✓ De sleutel werkt." : "⚠ " + err;
-            test.IsEnabled = true;
-        };
-        del.Click += (_, _) =>
-        {
-            box.Password = "";
-            keyChanged = true;
-            newKey = null;
-            ShowState();
-        };
-        panel.Children.Add(Row(box, test, del));
-        panel.Children.Add(Row(state, new HyperlinkButton
-        {
-            Content = "Sleutel aanmaken", NavigateUri = new Uri("https://aistudio.google.com/apikey"), Padding = new Thickness(0),
-        }));
-        ShowState();
-        Hint("Zet facturering aan op het Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te verbeteren.");
+        }
+        Hint("Zet facturering aan op het Google-project: in het gratis abonnement gebruikt Google je audio en lesmateriaal om zijn producten te verbeteren. " +
+             "Claude en ChatGPT rekenen per gebruik af via hun eigen ontwikkelaarsaccount (los van een ChatGPT- of Claude-abonnement).");
 
         // ---------------------------------------------------------------- vakken
         Section("Vakken");
@@ -127,20 +134,47 @@ public sealed partial class MainWindow
         Hint("In een taalles (Frans, Engels, Duits …) worden de talen vanzelf door elkaar getranscribeerd; er wordt niets vertaald.");
 
         // ---------------------------------------------------------------- modellen
-        Section("Gemini-modellen");
-        ComboBox Model(string header, string key)
+        Section("Modellen");
+        ComboBox Model(string header, string key, string[] list)
         {
             var cur = Config.Str(key);
-            var c = new ComboBox { Header = header, IsEditable = true, Width = 300, ItemsSource = GeminiModels.Contains(cur) ? GeminiModels : GeminiModels.Prepend(cur).ToArray() };
+            var c = new ComboBox { Header = header, IsEditable = true, Width = 300, ItemsSource = list.Contains(cur) ? list : list.Prepend(cur).ToArray() };
             c.SelectedItem = cur;
             return c;
         }
-        var finalModel = Model("Eindtranscriptie", "final_model");
-        var summaryModel = Model("Les-samenvatting", "summary_model");
+        var finalModel = Model("Gemini: eindtranscriptie", "final_model", GeminiModels);
+        var summaryModel = Model("Gemini: samenvatting, quiz, vragen", "summary_model", GeminiModels);
         panel.Children.Add(Row(finalModel, summaryModel));
-        var liveModel = Model("Live-transcriptie", "live_model");
+        var liveModel = Model("Gemini: live-transcriptie en vaktaal", "live_model", GeminiModels);
         panel.Children.Add(liveModel);
+        var claudeModel = Model("Claude", "claude_model", TextAi.Claude.Models);
+        var openAiModel = Model("ChatGPT", "openai_model", TextAi.OpenAI.Models);
+        panel.Children.Add(Row(claudeModel, openAiModel));
         Hint("Een model dat niet in de lijst staat, kun je zelf intypen.");
+
+        // ---------------------------------------------------------------- bijwerken
+        Section("Bijwerken");
+        var autoUpdate = new ToggleSwitch
+        {
+            Header = "Automatisch bijwerken", IsOn = Config.Bool("auto_update"),
+            OnContent = "Nieuwe versies ophalen en installeren als Kortom sluit", OffContent = "Uit",
+        };
+        panel.Children.Add(autoUpdate);
+        var checkNow = new Button { Content = "Nu zoeken naar een nieuwe versie" };
+        var updateState = new TextBlock { Foreground = secondary, FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        checkNow.Click += async (_, _) =>
+        {
+            checkNow.IsEnabled = false;
+            await CheckForUpdate(manual: true, report: m => updateState.Text = m);
+            checkNow.IsEnabled = true;
+        };
+        panel.Children.Add(Row(checkNow, new TextBlock
+        {
+            Text = $"Deze versie: {Updater.Current.ToString(3)}", VerticalAlignment = VerticalAlignment.Center, Foreground = secondary,
+        }));
+        panel.Children.Add(updateState);
+        Hint("Kortom kijkt hoogstens één keer per dag op GitHub of er een nieuwe versie is, haalt ze op en controleert ze (sha256) " +
+             "voor ze geïnstalleerd wordt. Je lessen en instellingen blijven staan.");
 
         // ---------------------------------------------------------------- opslag en netwerk
         Section("Opslag en netwerk");
@@ -180,10 +214,10 @@ public sealed partial class MainWindow
 
         // ---------------------------------------------------------------- bewaren
         var changed = new List<string>();
-        if (keyChanged)
+        foreach (var (p, k) in keyChanges)
         {
-            Keys.Set("GEMINI_API_KEY", newKey);
-            changed.Add("Gemini-sleutel");
+            Keys.Set(p.KeyVar, k);
+            changed.Add($"{p.Name}-sleutel");
         }
         void SetIf(string key, JsonNode value, string label)
         {
@@ -201,6 +235,10 @@ public sealed partial class MainWindow
         if (Text(finalModel) is { Length: > 0 } fm) SetIf("final_model", fm, "model eindtranscriptie");
         if (Text(summaryModel) is { Length: > 0 } sm) SetIf("summary_model", sm, "model samenvatting");
         if (Text(liveModel) is { Length: > 0 } lm) SetIf("live_model", lm, "model live");
+        if (Text(claudeModel) is { Length: > 0 } cm) SetIf("claude_model", cm, "model Claude");
+        if (Text(openAiModel) is { Length: > 0 } om) SetIf("openai_model", om, "model ChatGPT");
+        if (aiBox.SelectedIndex >= 0) SetIf("text_ai", TextAi.All[aiBox.SelectedIndex].Code, "AI");
+        SetIf("auto_update", autoUpdate.IsOn, "automatisch bijwerken");
         if (dirBox.Text.Trim() is { Length: > 0 } dir) SetIf("data_dir", dir, "map");
         if (!double.IsNaN(netWait.Value)) SetIf("network_wait_seconds", (int)Math.Clamp(netWait.Value, 1, 240) * 60, "wachttijd netwerk");
 

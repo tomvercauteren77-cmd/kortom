@@ -135,7 +135,8 @@ public static class Gemini
 
     public static async Task<string> Generate(string model, JsonArray parts, double temperature = 0, int? thinking = null,
                                               int timeoutSec = 240, int maxTokens = 8192, int attempts = 4,
-                                              CancellationToken ct = default, bool json = false, string? fake = null)
+                                              CancellationToken ct = default, bool json = false, string? fake = null,
+                                              string? system = null, bool dedupe = true)
     {
         if (Fake)
         {
@@ -152,11 +153,13 @@ public static class Gemini
         var gen = new JsonObject { ["temperature"] = temperature, ["maxOutputTokens"] = maxTokens };
         if (thinking is int tb) gen["thinkingConfig"] = new JsonObject { ["thinkingBudget"] = tb };
         if (json) gen["responseMimeType"] = "application/json";
-        var body = new JsonObject
+        var request = new JsonObject
         {
             ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = parts.DeepClone() }),
             ["generationConfig"] = gen,
-        }.ToJsonString();
+        };
+        if (system is { Length: > 0 }) request["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(Text(system)) };
+        var body = request.ToJsonString();
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
         string last = "";
         for (int attempt = 0; attempt < attempts; attempt++)
@@ -196,7 +199,8 @@ public static class Gemini
                         sb.Append(p?["text"]?.GetValue<string>() ?? "");
                 if (cand["finishReason"]?.GetValue<string>() == "MAX_TOKENS")
                     Log.Write($"{model}: antwoord afgekapt, herhalingen verwijderd");
-                return Util.Dedupe(sb.ToString().Trim());
+                // herhalingen weghalen is voor uitgeschreven spraak; JSON (quiz) en antwoorden (inspringing) zou het beschadigen
+                return json || !dedupe ? sb.ToString().Trim() : Util.Dedupe(sb.ToString().Trim());
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {

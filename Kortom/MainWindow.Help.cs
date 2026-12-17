@@ -30,7 +30,8 @@ public sealed partial class MainWindow
         panel.Children.Add(new TextBlock
         {
             Text = "Neemt een les op, schrijft ze uit en maakt er een les-samenvatting van om te studeren, met het " +
-                   "lesmateriaal van de leerkracht erin verwerkt. Met Google Gemini.",
+                   "lesmateriaal van de leerkracht erin verwerkt. Daarna oefen je met flashcards en een quiz, en stel je vragen over " +
+                   "alles wat je leerde. Met Google Gemini, en naar keuze Claude of ChatGPT.",
             TextWrapping = TextWrapping.Wrap,
         });
         panel.Children.Add(new TextBlock

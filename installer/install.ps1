@@ -3,12 +3,15 @@
     install.cmd                  dubbelklik (installeren of bijwerken)
     install.ps1 -Uninstall       verwijderen (lessen in Documenten\Kortom blijven staan)
   Opties voor tests: -InstallDir <map>  -NoShortcuts  -NoKey
+  Automatisch bijwerken (door Kortom zelf): -WaitPid <proces> wacht tot Kortom gesloten is; -Start start het daarna opnieuw
 #>
 param(
     [switch]$Uninstall,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Kortom'),
     [switch]$NoShortcuts,
-    [switch]$NoKey
+    [switch]$NoKey,
+    [int]$WaitPid = 0,
+    [switch]$Start
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -36,6 +39,11 @@ if ($Uninstall) {
     exit 0
 }
 
+$InstallDir = $InstallDir.TrimEnd('\')
+if ($WaitPid) {
+    # automatisch bijwerken: niemand kijkt mee, dus alles in een logboek naast de download
+    Start-Transcript -Path (Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'install.log') -Force | Out-Null
+}
 $ver = ((Get-Item (Join-Path $here 'app\Kortom.exe')).VersionInfo.ProductVersion -split '\+')[0]
 Write-Host "Kortom $ver installeren" -ForegroundColor Green
 if ([Environment]::OSVersion.Version.Build -lt 19041) {
@@ -45,16 +53,34 @@ if ([Environment]::OSVersion.Version.Build -lt 19041) {
 
 # 1. Bestanden kopiëren (een draaiende Kortom eerst sluiten)
 Write-Step "Bestanden kopiëren naar $InstallDir"
-$running = Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" }
+if ($WaitPid) {
+    # Kortom startte deze installatie: wachten tot het gesloten is (een opname kan nog uren lopen)
+    $p = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+    if ($p) { $p.WaitForExit() }
+    Start-Sleep 1
+}
+$running = Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir\*" }
+if ($running -and $WaitPid) {
+    # een tweede venster van Kortom is nog open: niet afsluiten (er kan een opname lopen); de volgende keer opnieuw
+    Write-Host 'Kortom is nog open in een ander venster: bijwerken uitgesteld.'
+    Stop-Transcript | Out-Null
+    exit 2
+}
 if ($running) {
     Read-Host 'Kortom is nog open. Sluit het venster en druk dan Enter'
     $running | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 1
 }
-if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
-New-Item -ItemType Directory -Force $InstallDir | Out-Null
-Copy-Item (Join-Path $here 'app\*') $InstallDir -Recurse -Force
-foreach ($f in 'install.ps1', 'uninstall.cmd', 'LEESMIJ.txt') { Copy-Item (Join-Path $here $f) $InstallDir -Force }
+# eerst naast de oude versie kopiëren en dan pas wisselen: lukt het kopiëren niet, dan blijft de oude Kortom werken
+$new = "$InstallDir.nieuw"
+$old = "$InstallDir.oud"
+foreach ($d in $new, $old) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+New-Item -ItemType Directory -Force $new | Out-Null
+Copy-Item (Join-Path $here 'app\*') $new -Recurse -Force
+foreach ($f in 'install.ps1', 'uninstall.cmd', 'LEESMIJ.txt') { Copy-Item (Join-Path $here $f) $new -Force }
+if (Test-Path $InstallDir) { Rename-Item $InstallDir (Split-Path -Leaf $old) }
+Rename-Item $new (Split-Path -Leaf $InstallDir)
+if (Test-Path $old) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
 Write-Host ("{0} bestanden" -f (Get-ChildItem $InstallDir -Recurse -File).Count)
 
 # 2. Snelkoppelingen
@@ -92,3 +118,5 @@ if (-not $NoKey) {
 }
 
 Write-Host "`nKlaar! Start Kortom via de snelkoppeling op het bureaublad of in het Startmenu." -ForegroundColor Green
+if ($Start) { Start-Process (Join-Path $InstallDir 'Kortom.exe') -WorkingDirectory $InstallDir }
+if ($WaitPid) { Stop-Transcript | Out-Null }

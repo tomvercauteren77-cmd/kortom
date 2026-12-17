@@ -18,6 +18,12 @@ public static class Config
         ["live_model"] = "gemini-2.5-flash",
         ["final_model"] = "gemini-2.5-pro",
         ["summary_model"] = "gemini-2.5-pro",
+        // samenvatting, quiz en vragen: "gemini", "claude" of "openai" (transcriptie blijft altijd Gemini)
+        ["text_ai"] = "gemini",
+        ["claude_model"] = "claude-opus-5-5",
+        ["openai_model"] = "gpt-5.5",
+        ["auto_update"] = true,
+        ["update_checked"] = "",
         ["final_group_seconds"] = 180,
         ["final_workers"] = 4,
         ["live_workers"] = 2,
@@ -93,6 +99,7 @@ public static class Config
     public static JsonObject Models() => new()
     {
         ["live_model"] = Str("live_model"), ["final_model"] = Str("final_model"), ["summary_model"] = Str("summary_model"),
+        ["text_ai"] = Str("text_ai"), ["claude_model"] = Str("claude_model"), ["openai_model"] = Str("openai_model"),
     };
 
     /// <summary>Onthouden waarde per vak (woordenlijst, leerkracht), of "".</summary>
