@@ -13,5 +13,6 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="Anthropic" Version="13.22.0" />
     <None Include="testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Kortom\Assets\proefzin.wav" Link="Assets\proefzin.wav" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

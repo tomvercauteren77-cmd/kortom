@@ -169,4 +169,26 @@ public static class Updater
         });
         Log.Write($"bijwerken: installatie gestart{(restart ? ", daarna opnieuw starten" : " na het sluiten")}");
     }
+
+    /// <summary>
+    /// Na een geslaagde start: de vorige versie die install.ps1 als terugvaloptie liet staan (".vorige"), en resten van
+    /// een mislukte poging, opruimen. Pas na een minuut aanroepen: install.ps1 kijkt de eerste 10 s of de nieuwe versie
+    /// blijft draaien en zet anders de vorige terug.
+    /// </summary>
+    public static void CleanupPrevious()
+    {
+        if (!Installed) return;
+        var dir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+        foreach (var suffix in new[] { ".vorige", ".mislukt", ".nieuw", ".oud" })
+        {
+            var d = dir + suffix;
+            if (!Directory.Exists(d)) continue;
+            try
+            {
+                Directory.Delete(d, true);
+                Log.Write($"bijwerken: {Path.GetFileName(d)} opgeruimd");
+            }
+            catch (Exception e) { Log.Write($"bijwerken: {Path.GetFileName(d)} niet opgeruimd: {e.Message}"); }
+        }
+    }
 }

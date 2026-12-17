@@ -68,8 +68,9 @@ Vraag altijd eerst aan de leerkracht of je de les mag opnemen.
 
 ## Modellen
 
-Standaard `gemini-2.5-flash` voor de live-tekst en `gemini-2.5-pro` voor de eindtranscriptie en de samenvatting;
-`claude-opus-5-5` (`claude_model`) en `gpt-5.5` (`openai_model`) als je Claude of ChatGPT kiest
+Standaard `gemini-3.5-flash` voor de live-tekst (`gemini-2.5-flash` is sinds december 2026 dicht voor nieuwe
+gebruikers) en `gemini-2.5-pro` voor de eindtranscriptie en de samenvatting;
+`claude-opus-5-5` (`claude_model`) en `gpt-6.3-astra` (`openai_model`) als je Claude of ChatGPT kiest
 (aanpasbaar bij Instellingen). Sleutels: omgevingsvariabelen `GEMINI_API_KEY` (dezelfde als Notulist),
 `ANTHROPIC_API_KEY` en `OPENAI_API_KEY` van de gebruiker.
 Zet facturering aan op het Google-project: in het gratis abonnement gebruikt Google de invoer om zijn producten te
@@ -128,6 +129,24 @@ Omgevingsvariabelen voor tests: `KORTOM_FAKE`, `KORTOM_CONFIG`, `KORTOM_DATA`, `
 `KORTOM_NO_POWERPOINT`, `KORTOM_UPDATE_URL` (andere bron voor nieuwe versies, ook een lokaal bestand).
 
 ## Versies
+
+- **1.2.0 Betrouwbaarheid uit Notulist 2.9 tot 2.11.2**:
+  - *Controle bij opstart* (`Health`): sleutel, gekozen modellen bij Google (en bij Anthropic of OpenAI als die de
+    tekst schrijven) en een echte proeftranscriptie van `Assets\proefzin.wav`; een verdwenen model kan meteen terug
+    naar de standaard. Standaard live-model `gemini-3.5-flash`.
+  - *Tegoed op*: één gedeelde pauze per dienst (`Breaker`, met Retry-After) in plaats van een stroom nutteloze
+    aanvragen; de les meldt "tegoed op" in plaats van "geen verbinding". Fouten van Claude en ChatGPT worden ingedeeld.
+  - *Onvolledig is niet klaar*: een afgekapt, geweigerd of leeg antwoord telt niet als gelukt. Ontbrekende of afgekapte
+    delen staan met hun tijden in een regel **Let op:** bovenaan de transcriptie en de samenvatting; de status wordt
+    *⚠ Klaar, maar onvolledig*.
+  - *Les verlaten* (nieuwe les, openen, audiobestand, afsluiten) stopt de live-verwerking van die les; audio die niet
+    op schijf raakt, wordt eerst veiliggesteld in `%LOCALAPPDATA%\Kortom\gered\`. Notities blijven in het geheugen tot
+    ze bewaard zijn. Stukken zonder metagegevens worden opnieuw verwerkt.
+  - *Atomair schrijven*: samenvatting, Word-bestand, live-tekst en `config.json`. Een beschadigde `config.json` wordt
+    apart gezet (`config.beschadigd-*.json`) en gemeld; een instelling die niet bewaard raakt, wordt gemeld.
+    `opname.wav` wordt stap voor stap geschreven; het logboek verbergt sleutels.
+  - *Bijwerken*: de vorige versie blijft als `.vorige` staan tot de nieuwe goed start (anders wordt ze teruggezet);
+    hernoemen met nieuwe pogingen; nooit meer geforceerd afsluiten.
 
 - **1.1.0 Oefenen, vragen stellen, keuze van AI, automatisch bijwerken**: tab *Oefenen* met flashcards en een quiz per
   les (export voor Anki/Quizlet); tab *Vraag het Kortom* over alle verwerkte lessen; samenvatting, quiz en antwoorden met

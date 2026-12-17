@@ -59,6 +59,7 @@ Grote bestanden (samen meer dan 14 MB) worden eerst opgeladen naar Google; dat d
 - Het tabblad **Live** toont de tekst terwijl je opneemt. Klik op een tijdstip om dat stuk te beluisteren.
 - Hoort Kortom een tijd niets, dan krijg je een waarschuwing (staat de microfoon aan?).
 - Valt het internet weg, dan wacht Kortom en gaat het verder zodra er weer verbinding is. De opname loopt gewoon door.
+- Is het tegoed of quotum van je Google-project op, dan meldt Kortom dat en pauzeert het de aanvragen. Vul het tegoed aan op aistudio.google.com; daarna gaat Kortom vanzelf verder. De opname loopt ook dan gewoon door.
 
 ## De les-samenvatting
 
@@ -75,6 +76,8 @@ Na **Les afsluiten** maakt Gemini eerst een nauwkeurige transcriptie van de hele
 - **Zelftest**: vragen om jezelf te overhoren, met de antwoorden onderaan.
 
 Wil je een nieuwe samenvatting (bv. na extra materiaal of een verbeterde transcriptie), klik dan **Maak les-samenvatting opnieuw**.
+
+Lukte een deel van de les niet (geen verbinding, een afgekapt of geweigerd antwoord), dan staat bovenaan de transcriptie en de samenvatting een regel **Let op:** met de tijden die ontbreken, en zegt de status *⚠ Klaar, maar onvolledig*. Klik dan later **Opnieuw transcriberen** en daarna **Maak les-samenvatting opnieuw**.
 
 ## Oefenen: quiz en flashcards
 
@@ -105,7 +108,9 @@ Claude en ChatGPT rekenen per gebruik af via een ontwikkelaarsaccount; een gewoo
 
 ## Bijwerken
 
-Kortom kijkt hoogstens één keer per dag of er een nieuwe versie is. Is die er, dan haalt het ze op en controleert het of het bestand echt is (controlesom). Onderaan verschijnt dan **Kortom x.y is klaar**: klik **Bijwerken en herstarten**, of sluit Kortom gewoon; de nieuwe versie wordt dan geïnstalleerd en je hebt ze de volgende keer. Tijdens een opname gebeurt er niets. Je lessen en instellingen blijven staan. Uitzetten kan bij *Instellingen* › *Bijwerken*, en daar kun je ook meteen zoeken.
+Kortom kijkt hoogstens één keer per dag of er een nieuwe versie is. Is die er, dan haalt het ze op en controleert het of het bestand echt is (controlesom). Onderaan verschijnt dan **Kortom x.y is klaar**: klik **Bijwerken en herstarten**, of sluit Kortom gewoon; de nieuwe versie wordt dan geïnstalleerd en je hebt ze de volgende keer. Tijdens een opname gebeurt er niets. Je lessen en instellingen blijven staan. Start de nieuwe versie niet, dan zet Kortom vanzelf de vorige terug.
+
+Bij elke start kijkt Kortom op de achtergrond ook na of je sleutel werkt, of de gekozen modellen nog bestaan, en of een korte proeftranscriptie lukt. Is er een probleem (bv. een model dat Google intrekt), dan krijg je een melding met **Standaardmodel gebruiken**. Uitzetten kan bij *Instellingen* › *Bijwerken*, en daar kun je ook meteen zoeken.
 
 ## Transcriptie verbeteren
 
@@ -117,7 +122,7 @@ Met **Les openen** (bij *Over de les*) kies je een eerdere les. Je ziet de trans
 
 Sluit je de app tijdens een opname (of valt de laptop uit), dan vraagt Kortom bij de volgende start of je verder wilt gaan met die les.
 
-**Nieuwe les** begint een lege les; de vorige blijft bewaard.
+**Nieuwe les** begint een lege les; de vorige blijft bewaard. Kon een deel van de audio niet in de map van de les bewaard worden (schijf vol, map onbereikbaar), dan zet Kortom het eerst veilig in *%LOCALAPPDATA%\Kortom\gered*; een LEESMIJ.txt daar zegt hoe je het terugzet.
 
 ## Instellingen
 

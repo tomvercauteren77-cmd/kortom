@@ -64,6 +64,8 @@ public sealed partial class MainWindow : Window
             op.Maximize();
         }
         AppWindow.Closing += OnClosing;
+        // een instelling die niet op schijf raakt: melden in plaats van stil verliezen (Notulist 2.11.2)
+        Config.SaveFailed += why => DispatcherQueue.TryEnqueue(() => SetStatus("⚠ Instelling niet bewaard: " + why));
 
         PrepExpander.IsExpanded = true;
         LanguageBox.ItemsSource = Language.Spoken;
@@ -125,6 +127,80 @@ public sealed partial class MainWindow : Window
             await ShowSettings();
         await OfferRecovery();
         await CheckForUpdate();
+        // deze versie start goed: de terugvaloptie mag weg, maar pas na een minuut (install.ps1 kijkt de eerste 10 s na
+        // of de nieuwe versie blijft draaien, en zet anders de vorige terug)
+        _ = Task.Run(async () => { await Task.Delay(TimeSpan.FromMinutes(1)); Updater.CleanupPrevious(); });
+        await StartupCheck();
+        if (Config.Damaged is { } bad)
+            await Info("Instellingen onleesbaar", "Het bestand met de instellingen was beschadigd; Kortom start met de standaardinstellingen. " +
+                       $"Een kopie van het beschadigde bestand staat in:\n{bad}");
+        else if (Config.Frozen)
+            await Info("Instellingen onleesbaar", "Het bestand met de instellingen is beschadigd en kon niet apart gezet worden. Kortom start " +
+                       $"met de standaardinstellingen en bewaart tot een herstart geen wijzigingen, zodat het origineel niet verloren gaat:\n{Config.Path}");
+    }
+
+    /// <summary>
+    /// Sleutel, gekozen modellen en een echte proeftranscriptie nakijken (Health.Run, op de achtergrond; Notulist 2.9).
+    /// Is een gekozen model verdwenen, dan kan de gebruiker meteen terug naar het standaardmodel.
+    /// </summary>
+    async Task StartupCheck()
+    {
+        if (Gemini.Fake || Keys.Gemini is null) return;
+        Health.Report r;
+        try { r = await Task.Run(() => Health.Run()); }
+        catch (Exception e)
+        {
+            Log.Write("controle bij opstart mislukt: " + e.Message);
+            return;
+        }
+        bool idle = !_recording && _lesson is null;
+        if (r.Offline)
+        {
+            if (idle) SetStatus("⚠ Controle bij opstart: Gemini is niet bereikbaar. Kijk de internetverbinding na.");
+            return;
+        }
+        if (r.Problems.Count == 0)
+        {
+            if (idle) SetStatus("✓ Controle bij opstart in orde: sleutel, modellen en proeftranscriptie");
+            return;
+        }
+        var fixable = r.Problems.Where(p => p.ConfigKey != null).ToList();
+        var text = string.Join("\n\n", r.Problems.Select(p => "• " + p.Text)) +
+                   "\n\nZonder oplossing kan de transcriptie of de les-samenvatting mislukken.";
+        var d = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = "Controle bij opstart",
+            Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, MaxHeight = 420 },
+            PrimaryButtonText = fixable.Count > 0 ? "Standaardmodel gebruiken" : "",
+            SecondaryButtonText = "Instellingen openen", CloseButtonText = "Later",
+            DefaultButton = fixable.Count > 0 ? ContentDialogButton.Primary : ContentDialogButton.Secondary,
+        };
+        ContentDialogResult res;
+        try { res = await d.ShowAsync(); }
+        catch (Exception e)       // er stond al een ander dialoogvenster open
+        {
+            Log.Write("controle bij opstart: melding niet getoond: " + e.Message);
+            SetStatus("⚠ Controle bij opstart: " + r.Problems[0].Text);
+            return;
+        }
+        if (res == ContentDialogResult.Primary)
+        {
+            // de genoemde instelling, en elke andere Gemini-instelling met hetzelfde kapotte model
+            var keys = fixable.Select(p => p.ConfigKey!)
+                .Concat(fixable.Where(p => p.Model != null)
+                    .SelectMany(p => Health.GeminiRoles.Select(g => g.Key).Where(k => Config.Str(k) == p.Model &&
+                        Config.Default(k) is { } def && def.ToString() != p.Model)))
+                .Distinct().ToList();
+            foreach (var k in keys)
+            {
+                Config.Set(k, Config.Default(k));
+                Log.Write($"controle: {k} terug naar standaard ({Config.Str(k)})");
+            }
+            SetStatus("✓ Standaardmodel ingesteld: " + string.Join(", ", keys.Select(Config.Str).Distinct()));
+            UpdatePrepSummary();
+        }
+        else if (res == ContentDialogResult.Secondary) await ShowSettings();
+        else SetStatus("⚠ Controle bij opstart: " + r.Problems[0].Text);
     }
 
     // ------------------------------------------------------------------ herstel na een crash
@@ -221,6 +297,13 @@ public sealed partial class MainWindow : Window
         if (_lesson != null && !_stopped && _lesson.Snapshot().Chunks.Count > 0 &&
             !await Ask("Kortom", "De huidige les is nog niet verwerkt. Toch een andere openen? (Ze blijft bewaard.)"))
             return;
+        // eerst nakijken of het een les is, dan de huidige veilig verlaten, pas dan openen
+        if (!File.Exists(Path.Combine(dir, "info.json")))
+        {
+            await Info("Kortom", "Geen les van Kortom (info.json ontbreekt):\n" + dir);
+            return;
+        }
+        if (!await LeaveLesson()) return;
         try
         {
             var m = Lesson.Open(dir);
@@ -237,6 +320,8 @@ public sealed partial class MainWindow : Window
     void LoadLessonIntoUi(Lesson m, bool resume)
     {
         _player.Stop();
+        if (_lesson != null && !ReferenceEquals(_lesson, m)) _lesson.Close();   // vangnet: geen live-workers van de vorige les
+        _notesError = null;
         _loading = true;
         try
         {
@@ -713,7 +798,11 @@ public sealed partial class MainWindow : Window
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var f = await picker.PickSingleFileAsync();
         if (f is null) return;
-        if (_lesson != null && _stopped) ResetForNewLesson(keepMaterials: false);
+        if (_lesson != null && _stopped)
+        {
+            if (!await LeaveLesson()) return;
+            ResetForNewLesson(keepMaterials: false);
+        }
         if (TitleBox.Text.Trim() == "") TitleBox.Text = Path.GetFileNameWithoutExtension(f.Path);
         NewLessonObj();
         _stopped = true;
@@ -776,14 +865,93 @@ public sealed partial class MainWindow : Window
         NotesBox.SelectionStart = pos + ins.Length;
     }
 
-    void SaveNotes()
+    /// <summary>
+    /// Notities bewaren. Gooit nooit (ook niet vanuit de timer of Les afsluiten): bij een fout false, één melding in de
+    /// statusbalk per nieuwe fout, en de notities blijven "niet bewaard" zodat de volgende poging ze opnieuw probeert.
+    /// </summary>
+    bool SaveNotes() => SaveNotes(out _);
+
+    string? _notesError;
+
+    bool SaveNotes(out string? error)
     {
+        error = null;
         var txt = NotesText();
-        if (_lesson != null && txt != _notesSaved)
+        if (_lesson is null || txt == _notesSaved) return true;
+        try
         {
             _lesson.SetNotes(txt);
             _notesSaved = txt;
+            if (_notesError != null) SetStatus("✓ Notities weer bewaard");
+            _notesError = null;
+            return true;
         }
+        catch (Exception e)
+        {
+            error = e.Message;
+            if (_notesError != e.Message)
+            {
+                Log.Write("notities bewaren: " + e.Message);
+                SetStatus("⚠ Notities niet bewaard: " + e.Message);
+            }
+            _notesError = e.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Notities wegschrijven voor een les uit beeld gaat (andere les, afsluiten). Mislukt het, dan opnieuw proberen of
+    /// bewust verdergaan (de laatste wijzigingen gaan dan verloren).
+    /// </summary>
+    async Task SaveWork()
+    {
+        while (_lesson != null && !SaveNotes(out var error))
+            if (!await Ask("Kortom", $"Je notities konden niet bewaard worden ({error}).\n\nKopieer ze eventueel eerst; " +
+                                     "zonder bewaren gaan de laatste wijzigingen verloren.", "Opnieuw proberen", "Toch verder"))
+                return;
+    }
+
+    /// <summary>
+    /// Eén controle voor elke overgang naar een andere les (nieuw, openen, audiobestand): audio die nog alleen in het
+    /// geheugen staat, eerst op schijf zetten, of anders elders veiligstellen. Lukt geen van beide, dan false: de les
+    /// blijft open, er gaat niets verloren.
+    /// </summary>
+    bool SecureAudio(out string? note)
+    {
+        note = null;
+        var m = _lesson;
+        if (m is null || m.SaveUnsaved() == 0) return true;
+        try
+        {
+            var dir = m.RescueUnsaved();
+            note = $"Een deel van de audio kon niet in de map van de les bewaard worden. Het is veiliggesteld in\n{dir}\n\n" +
+                   "Zie LEESMIJ.txt in die map om het terug bij de les te zetten.";
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Write("audio veiligstellen mislukt: " + e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>De huidige les verlaten (na <see cref="SecureAudio"/>) en haar live-verwerking stoppen (Notulist 2.10-2.11).</summary>
+    async Task<bool> LeaveLesson()
+    {
+        if (_lesson is null) return true;
+        string? note;
+        while (!SecureAudio(out note))
+        {
+            var s = _lesson.Snapshot();
+            if (!await Ask("Kortom", $"{s.Unsaved} stuk(ken) audio staan nog niet op schijf ({s.DiskError}) en konden ook niet elders " +
+                                     "veiliggesteld worden.\n\nMaak ruimte vrij of controleer de map en probeer opnieuw. Tot dan blijft deze " +
+                                     "les open, zodat de audio niet verloren gaat.", "Opnieuw proberen", "Annuleren"))
+                return false;
+        }
+        if (note != null) await Info("Audio veiliggesteld", note);
+        await SaveWork();
+        _lesson.Close();
+        return true;
     }
 
     // ------------------------------------------------------------------ na afloop
@@ -827,6 +995,7 @@ public sealed partial class MainWindow : Window
     {
         if (_lesson is { Busy: true } && !await Ask("Kortom", "De verwerking loopt nog. Toch een nieuwe les beginnen?"))
             return;
+        if (!await LeaveLesson()) return;      // audio die nog niet op schijf staat eerst veiligstellen
         ResetForNewLesson();
     }
 
@@ -834,7 +1003,9 @@ public sealed partial class MainWindow : Window
     {
         SyncDetails();
         _player.Stop();
+        _lesson?.Close();
         _lesson = null;
+        _notesError = null;
         _chunker = null;
         _stopped = false;
         _failed = 0;
@@ -949,6 +1120,9 @@ public sealed partial class MainWindow : Window
             if (_recording) SetStatus(_paused ? "⏸ Gepauzeerd: wat nu gezegd wordt, komt niet in de opname" : RecStatus);
         }
         else if (f.Status is "klaar" or "fout") { }
+        else if (snap.NetDown is DateTime nq && snap.Pending > 0 && snap.Quota)
+            SetFinal($"⚠ Gemini-tegoed of -quotum op (sinds {nq:HH:mm}): {snap.Pending} stuk(ken) wachten. Vul het tegoed aan op " +
+                     "aistudio.google.com; daarna gaan ze vanzelf verder. De opname loopt gewoon door.");
         else if (snap.NetDown is DateTime nd && snap.Pending > 0)
             SetFinal($"⚠ Geen verbinding met Gemini (sinds {nd:HH:mm}): {snap.Pending} stuk(ken) wachten en worden vanzelf opnieuw verstuurd. " +
                      "De opname loopt gewoon door.");
@@ -1167,12 +1341,21 @@ public sealed partial class MainWindow : Window
         if ((_lesson?.SaveUnsaved() ?? 0) > 0)
         {
             args.Cancel = true;
-            while (_lesson!.SaveUnsaved() is > 0 and var n &&
-                   await Ask("Kortom", $"{n} stuk(ken) audio staan nog niet op schijf ({_lesson.Snapshot().DiskError}).\n\n" +
+            // zoals bij wisselen: eerst elders veiligstellen; pas als ook dat niet lukt, "Toch afsluiten" aanbieden
+            string? note;
+            while (!SecureAudio(out note) &&
+                   await Ask("Kortom", $"{_lesson!.Snapshot().Unsaved} stuk(ken) audio staan nog niet op schijf ({_lesson.Snapshot().DiskError}) " +
+                                       "en konden ook niet elders veiliggesteld worden.\n\n" +
                                        "Maak ruimte vrij of controleer de map en probeer opnieuw. Afsluiten gooit deze audio weg.",
                              "Opnieuw proberen", "Toch afsluiten")) { }
+            if (note != null) await Info("Audio veiliggesteld", note);
         }
-        SaveNotes();
+        if (!SaveNotes())
+        {
+            args.Cancel = true;
+            await SaveWork();
+        }
+        _lesson?.Close();
         if (_lesson is null) RememberSubjectDetails(SubjectText());
         else SyncDetails();
         _player.Dispose();

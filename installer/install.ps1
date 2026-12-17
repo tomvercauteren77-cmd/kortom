@@ -19,9 +19,20 @@ $shortcutDirs = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDA
 
 function Write-Step($t) { Write-Host "`n> $t" -ForegroundColor Cyan }
 
+# Hernoemen met enkele nieuwe pogingen: een virusscanner of de indexering houdt net gekopieerde bestanden soms even vast.
+function Rename-Retry($path, $leaf) {
+    for ($i = 1; ; $i++) {
+        try { Rename-Item $path $leaf -ErrorAction Stop; return }
+        catch { if ($i -ge 10) { throw }; Start-Sleep -Milliseconds 700 }
+    }
+}
+
 if ($Uninstall) {
     Write-Step 'Kortom verwijderen'
-    Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" } | Stop-Process -Force
+    # nooit geforceerd afsluiten: een lopende opname zou verloren gaan
+    while (Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" }) {
+        Read-Host 'Kortom is nog open. Sluit Kortom en druk dan Enter (Ctrl+C breekt af)'
+    }
     if (-not $NoShortcuts) {
         foreach ($d in $shortcutDirs) {
             $l = Join-Path $d 'Kortom.lnk'
@@ -66,21 +77,40 @@ if ($running -and $WaitPid) {
     Stop-Transcript | Out-Null
     exit 2
 }
-if ($running) {
-    Read-Host 'Kortom is nog open. Sluit het venster en druk dan Enter'
-    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+# nooit geforceerd afsluiten: lopend werk (een opname, audio die nog niet op schijf staat) zou verloren gaan
+while (Get-Process Kortom -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir\*" }) {
+    Read-Host 'Kortom is nog open. Rond je werk af, sluit Kortom en druk dan Enter (Ctrl+C breekt de installatie af)'
     Start-Sleep 1
 }
-# eerst naast de oude versie kopiëren en dan pas wisselen: lukt het kopiëren niet, dan blijft de oude Kortom werken
+# Eerst volledig naast de oude versie kopiëren en nakijken; pas dan wisselen. Mislukt er iets, dan blijft (of komt) de
+# vorige versie terug, zodat Kortom altijd startbaar blijft (naar Notulist 2.11.2).
 $new = "$InstallDir.nieuw"
-$old = "$InstallDir.oud"
-foreach ($d in $new, $old) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+$old = "$InstallDir.vorige"
+foreach ($d in $new, $old, "$InstallDir.oud") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
 New-Item -ItemType Directory -Force $new | Out-Null
 Copy-Item (Join-Path $here 'app\*') $new -Recurse -Force
 foreach ($f in 'install.ps1', 'uninstall.cmd', 'LEESMIJ.txt') { Copy-Item (Join-Path $here $f) $new -Force }
-if (Test-Path $InstallDir) { Rename-Item $InstallDir (Split-Path -Leaf $old) }
-Rename-Item $new (Split-Path -Leaf $InstallDir)
-if (Test-Path $old) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+$want = (Get-ChildItem (Join-Path $here 'app') -Recurse -File).Count
+$got = (Get-ChildItem $new -Recurse -File | Where-Object { $_.DirectoryName -ne $new -or $_.Name -notin 'install.ps1', 'uninstall.cmd', 'LEESMIJ.txt' }).Count
+if (-not (Test-Path (Join-Path $new 'Kortom.exe')) -or $got -lt $want) {
+    Remove-Item -Recurse -Force $new -ErrorAction SilentlyContinue
+    throw "Kopiëren onvolledig ($got van $want bestanden); de vorige versie blijft staan."
+}
+if (Test-Path $InstallDir) {
+    try { Rename-Retry $InstallDir (Split-Path -Leaf $old) }
+    catch {
+        Remove-Item -Recurse -Force $new -ErrorAction SilentlyContinue
+        throw "De huidige versie is nog in gebruik ($($_.Exception.Message)). Sluit Kortom en probeer opnieuw; er is niets gewijzigd."
+    }
+}
+try { Rename-Retry $new (Split-Path -Leaf $InstallDir) }
+catch {
+    if (Test-Path $old) { Rename-Retry $old (Split-Path -Leaf $InstallDir) }
+    throw "Vervangen mislukt ($_); de vorige versie is teruggezet."
+}
+# De vorige versie blijft als ".vorige" staan tot de nieuwe goed opgestart is (Kortom ruimt ze dan zelf op).
+# Zonder -Start (installatie met de hand) kijkt niemand of de nieuwe start: dan mag ze meteen weg.
+if (-not $Start -and (Test-Path $old)) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
 Write-Host ("{0} bestanden" -f (Get-ChildItem $InstallDir -Recurse -File).Count)
 
 # 2. Snelkoppelingen
@@ -117,6 +147,42 @@ if (-not $NoKey) {
     }
 }
 
-Write-Host "`nKlaar! Start Kortom via de snelkoppeling op het bureaublad of in het Startmenu." -ForegroundColor Green
-if ($Start) { Start-Process (Join-Path $InstallDir 'Kortom.exe') -WorkingDirectory $InstallDir }
+if ($Start) {
+    Write-Host "`nKlaar! Kortom $ver start opnieuw." -ForegroundColor Green
+    # De vorige versie terugzetten en starten. Mislukt het terugzetten halverwege, dan komt de nieuwe versie terug op
+    # haar plaats, zodat er altijd een Kortom in de installatiemap staat. Automatisch bijwerken loopt zonder venster:
+    # alles staat in install.log.
+    function Restore-Previous([string]$why) {
+        Write-Host "$why; de vorige versie wordt teruggezet." -ForegroundColor Yellow
+        $bad = "$InstallDir.mislukt"
+        try {
+            if (Test-Path $bad) { Remove-Item -Recurse -Force $bad }
+            if (Test-Path $InstallDir) { Rename-Retry $InstallDir (Split-Path -Leaf $bad) }
+            Rename-Retry $old (Split-Path -Leaf $InstallDir)
+        } catch {
+            if (-not (Test-Path $InstallDir) -and (Test-Path $bad)) {
+                try { Rename-Retry $bad (Split-Path -Leaf $InstallDir) } catch { }
+            }
+            Write-Host "Terugzetten mislukt ($($_.Exception.Message)). De vorige versie staat nog in $old." -ForegroundColor Red
+            if ($WaitPid) { Stop-Transcript | Out-Null }
+            exit 1
+        }
+        try { Start-Process (Join-Path $InstallDir 'Kortom.exe') -WorkingDirectory $InstallDir } catch { }
+        Write-Host 'De update is niet gelukt; Kortom werkt verder met de vorige versie.'
+        if ($WaitPid) { Stop-Transcript | Out-Null }
+        exit 1
+    }
+    # start de nieuwe versie niet (Windows weigert ze, of ze sluit binnen 10 s af), dan de vorige terugzetten
+    $np = $null
+    try { $np = Start-Process (Join-Path $InstallDir 'Kortom.exe') -WorkingDirectory $InstallDir -PassThru }
+    catch {
+        if (Test-Path $old) { Restore-Previous "De nieuwe versie kan niet gestart worden ($($_.Exception.Message))" }
+        throw
+    }
+    if ($np.WaitForExit(10000) -and (Test-Path $old)) {
+        Restore-Previous "De nieuwe versie start niet (code $($np.ExitCode))"
+    }
+} else {
+    Write-Host "`nKlaar! Start Kortom via de snelkoppeling op het bureaublad of in het Startmenu." -ForegroundColor Green
+}
 if ($WaitPid) { Stop-Transcript | Out-Null }

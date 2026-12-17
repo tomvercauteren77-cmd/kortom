@@ -21,11 +21,11 @@ public static class TextAi
     public record Provider(string Code, string Name, string KeyVar, string ModelKey, string[] Models, string KeyUrl);
 
     public static readonly Provider Gemini_ = new("gemini", "Google Gemini", "GEMINI_API_KEY", "summary_model",
-        ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"], "https://aistudio.google.com/apikey");
+        ["gemini-2.5-pro", "gemini-3.5-flash", "gemini-3.1-pro-preview", "gemini-3-flash-preview"], "https://aistudio.google.com/apikey");
     public static readonly Provider Claude = new("claude", "Anthropic Claude", "ANTHROPIC_API_KEY", "claude_model",
         ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], "https://platform.claude.com/settings/keys");
     public static readonly Provider OpenAI = new("openai", "OpenAI ChatGPT", "OPENAI_API_KEY", "openai_model",
-        ["gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.4-mini"], "https://platform.openai.com/api-keys");
+        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"], "https://platform.openai.com/api-keys");
     public static readonly Provider[] All = [Gemini_, Claude, OpenAI];
 
     /// <summary>De gekozen AI (instelling "text_ai").</summary>
@@ -59,15 +59,20 @@ public static class TextAi
         return text;
     }
 
-    static Task<string> GenerateGemini(AiTask task, JsonArray parts, string? system, bool json, CancellationToken ct) => task switch
+    static async Task<string> GenerateGemini(AiTask task, JsonArray parts, string? system, bool json, CancellationToken ct)
     {
-        AiTask.Summary => Gemini.Generate(Model(Gemini_), parts, temperature: 0.3, thinking: 8192, timeoutSec: 600, maxTokens: 32000,
-                                          ct: ct, system: system),
-        AiTask.Practice => Gemini.Generate(Model(Gemini_), parts, temperature: 0.4, thinking: 4096, timeoutSec: 400, maxTokens: 24000,
+        var (text, finish) = task switch
+        {
+            AiTask.Summary => await Gemini.GenerateFull(Model(Gemini_), parts, temperature: 0.3, thinking: 8192, timeoutSec: 600,
+                                                        maxTokens: 32000, ct: ct, system: system),
+            AiTask.Practice => await Gemini.GenerateFull(Model(Gemini_), parts, temperature: 0.4, thinking: 4096, timeoutSec: 400,
+                                                         maxTokens: 24000, ct: ct, json: json, system: system, dedupe: false),
+            _ => await Gemini.GenerateFull(Model(Gemini_), parts, temperature: 0.2, thinking: 2048, timeoutSec: 300, maxTokens: 8192,
                                            ct: ct, json: json, system: system, dedupe: false),
-        _ => Gemini.Generate(Model(Gemini_), parts, temperature: 0.2, thinking: 2048, timeoutSec: 300, maxTokens: 8192,
-                             ct: ct, json: json, system: system, dedupe: false),
-    };
+        };
+        // afgekapt: zichtbaar maken (JSON blijft zoals het is; dat leest Practice.Parse dan niet)
+        return finish == "MAX_TOKENS" && !json ? text + Truncated : text;
+    }
 
     // ------------------------------------------------------------------ Claude (officiële SDK)
     static int MaxTokens(AiTask task) => task switch { AiTask.Summary => 64000, AiTask.Practice => 32000, _ => 16000 };
@@ -138,6 +143,7 @@ public static class TextAi
             };
         var sb = new StringBuilder();
         string? stop = null;
+        var ticket = Breaker.Enter(ClaudeService);
         try
         {
             // streamen: een lange samenvatting duurt langer dan een gewone aanvraag mag duren
@@ -149,21 +155,55 @@ public static class TextAi
                     stop = sr.Raw();
             }
         }
-        catch (AnthropicUnauthorizedException e) { throw new AiException("Claude weigert de sleutel: " + e.Message, setup: true); }
-        catch (AnthropicForbiddenException e) { throw new AiException("Geen toegang tot Claude: " + e.Message, setup: true); }
-        catch (AnthropicNotFoundException e) { throw new AiException($"Onbekend Claude-model ({Model(Claude)}): " + e.Message, setup: true); }
-        catch (AnthropicRateLimitException e) { throw new AiException("Claude: te veel aanvragen of tegoed op: " + e.Message, true); }
-        catch (AnthropicOverloadedException e) { throw new AiException("Claude is overbelast: " + e.Message, true); }
-        catch (Anthropic5xxException e) { throw new AiException("Serverfout bij Claude: " + e.Message, true); }
-        catch (AnthropicIOException e) { throw new AiException("Netwerkfout naar Claude: " + e.Message, true); }
-        catch (AnthropicServiceException e) { throw new AiException("Claude: " + e.Message); }
+        catch (AnthropicException e) { throw ClassifyClaude(e); }
+        catch (HttpRequestException e) { throw new AiException("Netwerkfout naar Claude: " + e.Message, true); }
         catch (TaskCanceledException e) when (!ct.IsCancellationRequested) { throw new AiException("Claude: time-out: " + e.Message, true); }
+        Breaker.Success(ClaudeService, ticket);
+        // zonder stop_reason is de stream onderbroken: geen volledig antwoord, ook al is er tekst
+        if (stop is null) throw new AiException("Claude: het antwoord werd onderbroken (geen bevestiging dat het volledig is).", true);
         if (stop == "refusal")
             throw new AiException("Claude weigert deze opdracht (veiligheidsfilter). Probeer Gemini of ChatGPT bij Instellingen.");
-        if (stop == "max_tokens") Log.Write("Claude: antwoord afgekapt (max_tokens)");
         var result = sb.ToString().Trim();
         if (result == "") throw new AiException("Leeg antwoord van Claude.", true);
+        if (stop == "max_tokens")
+        {
+            Log.Write("Claude: antwoord afgekapt (max_tokens)");
+            return result + Truncated;
+        }
         return result;
+    }
+
+    const string ClaudeService = "Claude";
+
+    /// <summary>Zin die achter een afgekapt antwoord komt, zodat het niet als volledig doorgaat (zie <see cref="IsTruncated"/>).</summary>
+    public const string Truncated = "\n\n> **Let op:** dit antwoord is afgekapt (maximale lengte bereikt); het is mogelijk onvolledig.";
+
+    public static bool IsTruncated(string text) => text.Contains(Truncated.Trim());
+
+    /// <summary>
+    /// SDK-fouten indelen zoals bij Gemini: tegoed op ("credit balance", "billing"), tijdelijk (429, 5xx, overbelast,
+    /// netwerk), instellingen (sleutel, toegang, onbekend model) of blijvend.
+    /// </summary>
+    public static AiException ClassifyClaude(AnthropicException e)
+    {
+        bool credit = e.Message.Contains("credit balance", StringComparison.OrdinalIgnoreCase) ||
+                      e.Message.Contains("billing", StringComparison.OrdinalIgnoreCase);
+        if (credit)
+        {
+            Breaker.Quota(ClaudeService);
+            return new AiException("Claude: tegoed op: " + e.Message, transient: true, quota: true);
+        }
+        return e switch
+        {
+            AnthropicUnauthorizedException => new AiException("Claude weigert de sleutel: " + e.Message, setup: true),
+            AnthropicForbiddenException => new AiException("Geen toegang tot Claude: " + e.Message, setup: true),
+            AnthropicNotFoundException => new AiException($"Onbekend Claude-model ({Model(Claude)}): " + e.Message, setup: true),
+            AnthropicRateLimitException => new AiException("Claude: te veel aanvragen: " + e.Message, true),
+            AnthropicOverloadedException => new AiException("Claude is overbelast: " + e.Message, true),
+            Anthropic5xxException => new AiException("Serverfout bij Claude: " + e.Message, true),
+            AnthropicIOException => new AiException("Netwerkfout naar Claude: " + e.Message, true),
+            _ => new AiException("Claude: " + e.Message),
+        };
     }
 
     /// <summary>Sleutel nakijken met een lichte aanvraag (lijst van modellen). null = goed, anders de fout.</summary>
@@ -230,6 +270,7 @@ public static class TextAi
         if (json) body["text"] = new JsonObject { ["format"] = new JsonObject { ["type"] = "json_object" } };
         var bodyText = body.ToJsonString();
         string last = "";
+        var ticket = Breaker.Enter(OpenAiService);
         for (int attempt = 0; attempt < 4; attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses")
@@ -246,8 +287,14 @@ public static class TextAi
                 if (!resp.IsSuccessStatusCode)
                 {
                     var code = (int)resp.StatusCode;
-                    last = $"OpenAI: HTTP {code}: {(txt.Length > 300 ? txt[..300] : txt)}";
-                    if (code is 429 or >= 500 && attempt < 3 && !txt.Contains("insufficient_quota"))
+                    last = "ChatGPT: " + AiException.Describe(code, txt);
+                    // tegoed op (402, 429 insufficient_quota): alle aanvragen naar OpenAI pauzeren en meteen melden
+                    if (AiException.QuotaBody(code, txt))
+                    {
+                        Breaker.Quota(OpenAiService, Breaker.RetryAfter(resp, txt));
+                        throw new AiException(last, transient: true, quota: true);
+                    }
+                    if (code is 429 or >= 500 && attempt < 3)
                     {
                         Log.Write(last[..Math.Min(120, last.Length)] + " - nieuwe poging");
                         await Task.Delay(TimeSpan.FromSeconds(3 * (attempt + 1) * (attempt + 1)), ct);
@@ -255,20 +302,30 @@ public static class TextAi
                     }
                     throw new AiException(last, code is 429 or >= 500, code is 401 or 403 or 404);
                 }
+                Breaker.Success(OpenAiService, ticket);
                 var data = JsonNode.Parse(txt)!;
                 var sb = new StringBuilder();
+                var refusal = new StringBuilder();
                 foreach (var item in data["output"]?.AsArray() ?? [])
                     if (item?["type"]?.ToString() == "message")
                         foreach (var c in item["content"]?.AsArray() ?? [])
                         {
                             if (c?["type"]?.ToString() == "output_text") sb.Append(c["text"]?.ToString());
-                            else if (c?["type"]?.ToString() == "refusal")
-                                throw new AiException("ChatGPT weigert deze opdracht: " + c["refusal"]);
+                            else if (c?["type"]?.ToString() == "refusal") refusal.Append(c["refusal"]?.ToString());
                         }
-                if (data["status"]?.ToString() == "incomplete")
-                    Log.Write("OpenAI: antwoord onvolledig: " + data["incomplete_details"]?.ToJsonString());
+                var status = data["status"]?.ToString();
+                var reason = data["incomplete_details"]?["reason"]?.ToString();
+                if (data["error"]?["message"]?.ToString() is { Length: > 0 } err) throw new AiException("ChatGPT: " + err);
+                if (sb.Length == 0 && refusal.Length > 0 || reason == "content_filter")
+                    throw new AiException("ChatGPT weigert deze opdracht." + (refusal.Length > 0 ? " " + refusal : ""));
+                if (status == "failed") throw new AiException("ChatGPT: de aanvraag mislukte.", true);
                 var result = sb.ToString().Trim();
-                if (result == "") throw new AiException("Leeg antwoord van ChatGPT.", true);
+                if (result == "") throw new AiException("Leeg antwoord van ChatGPT" + (reason != null ? $" ({reason})" : "") + ".", true);
+                if (status == "incomplete")
+                {
+                    Log.Write($"ChatGPT: antwoord afgekapt ({reason})");
+                    return result + Truncated;
+                }
                 return result;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
@@ -280,6 +337,8 @@ public static class TextAi
         }
         throw new AiException(last, true);
     }
+
+    const string OpenAiService = "ChatGPT";
 
     public static Task<string?> CheckOpenAiKey(string key) =>
         KeyCheck.Run(Gemini.Fake, "https://api.openai.com/v1/models", r => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key));

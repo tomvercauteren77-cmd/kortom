@@ -15,13 +15,13 @@ public static class Config
 
     static readonly Dictionary<string, JsonNode> Defaults = new()
     {
-        ["live_model"] = "gemini-2.5-flash",
+        ["live_model"] = "gemini-3.5-flash",       // 2.5-flash is sinds december 2026 dicht voor nieuwe Google-projecten (Notulist 2.9)
         ["final_model"] = "gemini-2.5-pro",
         ["summary_model"] = "gemini-2.5-pro",
         // samenvatting, quiz en vragen: "gemini", "claude" of "openai" (transcriptie blijft altijd Gemini)
         ["text_ai"] = "gemini",
         ["claude_model"] = "claude-opus-5-5",
-        ["openai_model"] = "gpt-5.5",
+        ["openai_model"] = "gpt-6.3-astra",
         ["auto_update"] = true,
         ["update_checked"] = "",
         ["final_group_seconds"] = 180,
@@ -50,8 +50,38 @@ public static class Config
             if (File.Exists(Path))
                 _data = JsonNode.Parse(File.ReadAllText(Path)) as JsonObject ?? new();
         }
-        catch (Exception e) { Log.Write("config.json onleesbaar: " + e.Message); }
+        catch (Exception e)
+        {
+            // niet stilzwijgend met lege instellingen verder en het bestand bij de volgende wijziging overschrijven:
+            // eerst apart zetten, zodat vakken, leerkrachten en vaktermen terug te halen zijn (Notulist 2.11.2)
+            Log.Write("config.json onleesbaar: " + e.Message);
+            var copy = System.IO.Path.ChangeExtension(Path, $".beschadigd-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            try
+            {
+                File.Copy(Path, copy, true);
+                Damaged = copy;                                   // pas na een gelukte kopie melden waar ze staat
+                Log.Write("onleesbare instellingen bewaard als " + copy);
+            }
+            catch (Exception c)
+            {
+                // geen kopie: het origineel is dan de enige kopie, dus niet overschrijven (alleen-lezen tot een herstart)
+                Frozen = true;
+                Log.Write("onleesbare config.json niet apart gezet, instellingen worden niet bewaard: " + c.Message);
+            }
+        }
     }
+
+    /// <summary>Was config.json bij het opstarten onleesbaar: waar de kopie ervan staat (om te melden).</summary>
+    public static string? Damaged { get; private set; }
+
+    /// <summary>config.json was onleesbaar en kon niet apart gezet worden: niets bewaren, anders is het origineel weg.</summary>
+    public static bool Frozen { get; private set; }
+
+    /// <summary>Bewaren mislukt (met de reden); de app meldt dat, ook waar de aanroeper het resultaat niet nakijkt.</summary>
+    public static event Action<string>? SaveFailed;
+
+    /// <summary>Waarom het laatste bewaren mislukte (null als het lukte).</summary>
+    public static string? LastError { get; private set; }
 
     static JsonNode? Get(string key)
     {
@@ -75,25 +105,48 @@ public static class Config
     public static string DataDir =>
         Environment.GetEnvironmentVariable("KORTOM_DATA") is { Length: > 0 } d ? d : Str("data_dir");
 
-    public static void Set(string key, JsonNode? value)
+    /// <summary>
+    /// Instelling bewaren. Atomair (een crash laat nooit een half bestand achter). Lukt het bewaren niet, dan blijft ook
+    /// de waarde in het geheugen ongewijzigd en is het resultaat false (reden in <see cref="LastError"/>).
+    /// </summary>
+    public static bool Set(string key, JsonNode? value)
     {
+        if (Frozen)
+        {
+            LastError = "het bestand met de instellingen is beschadigd en kon niet apart gezet worden";
+            SaveFailed?.Invoke(LastError);
+            return false;
+        }
+        string? failed = null;
         lock (Lock)
         {
+            var had = _data.TryGetPropertyValue(key, out var old);
+            if (old != null) _data.Remove(key);              // loskoppelen, om terug te kunnen zetten
             _data[key] = value;
             try
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-                File.WriteAllText(Path, _data.ToJsonString(new JsonSerializerOptions
+                Util.WriteAtomic(Path, _data.ToJsonString(new JsonSerializerOptions
                 {
                     WriteIndented = true,
                     Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
                 }));
+                LastError = null;
             }
-            catch (Exception e) { Log.Write("config.json bewaren mislukt: " + e.Message); }
+            catch (Exception e)
+            {
+                _data.Remove(key);
+                if (had) _data[key] = old;
+                LastError = failed = e.Message;
+                Log.Write("config.json bewaren mislukt: " + e.Message);
+            }
         }
+        if (failed is null) return true;
+        SaveFailed?.Invoke(failed);                          // buiten het slot melden
+        return false;
     }
 
-    public static void Set(string key, IEnumerable<string> list) =>
+    public static bool Set(string key, IEnumerable<string> list) =>
         Set(key, new JsonArray(list.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()));
 
     public static JsonObject Models() => new()
@@ -167,9 +220,15 @@ public static class Log
 
     public static string FilePath => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Config.Path)!, "kortom.log");
 
+    // vangnet: sleutelachtige tekst (Google, Anthropic, OpenAI, ?key=) nooit in het logboek, ook niet via een foutmelding
+    static readonly System.Text.RegularExpressions.Regex Secret = new(
+        @"AIza[0-9A-Za-z_\-]{20,}|sk-ant-[0-9A-Za-z_\-]{10,}|sk-(?:proj-)?[0-9A-Za-z_\-]{20,}|(?<=[?&]key=)[^&\s""]+|(?<=Bearer )[0-9A-Za-z_\-\.]{20,}",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+    public static string Mask(string s) => Secret.Replace(s, "[sleutel verborgen]");
+
     public static void Write(string msg)
     {
-        var line = DateTime.Now.ToString("HH:mm:ss ") + msg;
+        var line = DateTime.Now.ToString("HH:mm:ss ") + Mask(msg);
         System.Diagnostics.Debug.WriteLine(line);
         lock (L)
         {

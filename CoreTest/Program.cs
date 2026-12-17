@@ -8,8 +8,18 @@ using Kortom;
 //                                           les-samenvatting; de samenvatting komt in <testmap>
 //   CoreTest --live-text <testmap> <gemini|claude|openai>
 //                                           samenvatting, quiz en vragen met die AI op een geschreven les (echte aanroepen)
+//   CoreTest --health                       controle bij opstart met de echte diensten
 if (args.Length >= 3 && args[0] == "--live") return await Live(args[1], args[2], args[3..]);
 if (args.Length >= 3 && args[0] == "--live-text") return await LiveText(args[1], args[2]);
+if (args.Length >= 1 && args[0] == "--health")
+{
+    // controle bij opstart met de echte diensten (sleutels uit de omgeving)
+    var rep = await Health.Run();
+    Console.WriteLine($"offline: {rep.Offline}");
+    foreach (var ok in rep.Passed) Console.WriteLine("GOED " + ok);
+    foreach (var pr in rep.Problems) Console.WriteLine("PROBLEEM " + pr.Text + (pr.ConfigKey != null ? $" [herstelbaar: {pr.ConfigKey}]" : ""));
+    return rep.Problems.Count;
+}
 
 var dir = args[0];
 int fails = 0;
@@ -366,6 +376,149 @@ byte[] Noise(int sec)
     for (int i = 0; i < 300 && l.Busy; i++) await Task.Delay(100);
     Check(l.Snapshot().Final.Status == "klaar" && File.Exists(l.TranscriptPath) && !l.TranscriptMarkdown().Contains("live-tekst")
           && !File.Exists(l.TranscriptPath + ".tmp"), "Daarna opnieuw: transcriptie wel gemaakt");
+}
+
+// 10d. Overgenomen uit Notulist 2.9-2.11: tegoed op, onvolledige antwoorden, les verlaten, audio veiligstellen
+{
+    Breaker.BaseDelay = TimeSpan.FromSeconds(1);
+    Breaker.Reset();
+    // Gemini: afsluitreden
+    Gemini.FakeResponse = (m, _) => m == "afgekapt" ? ("half antwoord", "MAX_TOKENS") : m == "geweigerd" ? ("", "SAFETY")
+                                  : m == "leeg" ? ("", "") : null;
+    var (tA, fA) = await Gemini.GenerateFull("afgekapt", new JsonArray(Gemini.Text("x")));
+    Check(tA == "half antwoord" && fA == "MAX_TOKENS", "Gemini afgekapt (MAX_TOKENS): tekst met afsluitreden");
+    string? eS = null, eL = null;
+    bool lTrans = false;
+    try { await Gemini.Generate("geweigerd", new JsonArray(Gemini.Text("x"))); } catch (AiException e) { eS = e.Message; }
+    try { await Gemini.Generate("leeg", new JsonArray(Gemini.Text("x"))); } catch (AiException e) { eL = e.Message; lTrans = AiException.IsTransient(e); }
+    Check(eS != null && eS.Contains("SAFETY") && eL != null && lTrans, "Geweigerd antwoord is een fout; leeg zonder afsluitreden: opnieuw proberen");
+    Gemini.FakeResponse = null;
+    Check(TextAi.IsTruncated("tekst" + TextAi.Truncated) && !TextAi.IsTruncated("tekst"), "Afgekapte tekst herkend");
+
+    // tegoed op: één gedeelde pauze, geen aanvragen meer tot ze voorbij is
+    Gemini.FakeQuota = true;
+    string? q1 = null;
+    try { await Gemini.Generate("m", new JsonArray(Gemini.Text("x"))); } catch (Exception e) when (AiException.IsQuota(e)) { q1 = e.Message; }
+    Gemini.FakeQuota = false;
+    var before = Gemini.Requests;
+    string? q2 = null;
+    try { await Gemini.Generate("m", new JsonArray(Gemini.Text("x"))); } catch (Exception e) when (AiException.IsQuota(e)) { q2 = e.Message; }
+    Check(q1 != null && q2 != null && q2.Contains("pauzeert") && Gemini.Requests == before && Breaker.PausedUntil(Gemini.Service) != null,
+          "Tegoed op: pauze voor de dienst, zonder nieuwe aanvraag");
+    await Task.Delay(1300);
+    var okAfter = await Gemini.Generate("m", new JsonArray(Gemini.Text("x")));
+    Check(okAfter != "" && Breaker.PausedUntil(Gemini.Service) is null, "Na de pauze: proefaanvraag lukt, pauze opgeheven");
+    Check(AiException.IsQuota(new AiException("x", true, quota: true)) && !AiException.IsQuota(new AiException("x", true)), "Quotumfout herkend");
+
+    // live: tegoed op wordt gemeld als tegoed (niet als netwerk); de les sluiten stopt haar workers
+    int threads0 = Lesson.LiveThreads;
+    var lq = new Lesson("Tegoedtest", "Biologie", "", "", "");
+    await Task.Delay(200);
+    Check(Lesson.LiveThreads == threads0 + Config.Int("live_workers"), $"Live-workers gestart ({Lesson.LiveThreads - threads0})");
+    Gemini.FakeQuota = true;
+    var chq = new Chunker(lq.AddChunk, 5, 10);
+    var spq = Noise(12);
+    for (int i = 0; i < spq.Length; i += 3200) chq.Push(spq[i..(i + 3200)]);
+    chq.Flush();
+    for (int i = 0; i < 50 && !lq.Snapshot().Quota; i++) await Task.Delay(100);
+    var sq = lq.Snapshot();
+    Check(sq.Quota && sq.NetDown != null && sq.Chunks.Any(c => c.Error == "wacht op Gemini-tegoed") && sq.Chunks.All(c => c.Status != "fout"),
+          "Live: tegoed op, stukken wachten (" + string.Join(", ", sq.Chunks.Select(c => c.Error ?? c.Status)) + ")");
+    lq.Close();
+    Gemini.FakeQuota = false;
+    Breaker.Reset();
+    for (int i = 0; i < 50 && Lesson.LiveThreads > threads0; i++) await Task.Delay(100);
+    await Task.Delay(1500);     // geplande nieuwe pogingen mogen na het sluiten niets meer doen
+    var sqc = lq.Snapshot();
+    Check(lq.Closed && Lesson.LiveThreads == threads0 && sqc.Chunks.All(c => c.Status == "wachtrij"),
+          "Les verlaten: workers gestopt, stukken blijven in de wachtrij (" + string.Join(", ", sqc.Chunks.Select(c => c.Status)) + ")");
+    var lq2 = Lesson.Open(lq.Dir, resume: true);
+    for (int i = 0; i < 100 && lq2.Snapshot().Pending > 0; i++) await Task.Delay(100);
+    Check(lq2.Snapshot().Chunks.All(c => c.Status is "klaar" or "stil"), "Heropend: de wachtende stukken worden alsnog verwerkt");
+
+    // leeg live-antwoord voor een stuk met spraak is een fout, geen stilte
+    Gemini.FakeResponse = (m, _) => m == Config.Str("live_model") ? ("", "STOP") : null;
+    var le = new Lesson("Leegtest", "Biologie", "", "", "");
+    var che = new Chunker(le.AddChunk, 5, 10);
+    var spe = Noise(6);
+    for (int i = 0; i < spe.Length; i += 3200) che.Push(spe[i..(i + 3200)]);
+    che.Flush();
+    for (int i = 0; i < 50 && le.Snapshot().Pending > 0; i++) await Task.Delay(100);
+    Gemini.FakeResponse = null;
+    Check(le.Snapshot().Chunks.Any(c => c.Status == "fout" && (c.Error ?? "").Contains("leeg antwoord")), "Leeg live-antwoord: stuk als fout gemeld");
+    le.Close();
+
+    // eindtranscriptie: een deel mislukt (live-tekst), een deel afgekapt -> "Let op" en "Klaar, maar onvolledig"
+    var groupSec = Config.Int("final_group_seconds");
+    Config.Set("final_group_seconds", 10);
+    int finalCalls = 0;
+    Gemini.FakeResponse = (m, p) =>
+    {
+        if (m != Config.Str("final_model") || !p.Any(x => x?["inlineData"] != null)) return null;
+        if (Interlocked.Increment(ref finalCalls) == 1) throw new AiException("geweigerd (testmodus)");
+        return ("Afgekapt deel van de les.", "MAX_TOKENS");
+    };
+    lq2.Finalize();
+    for (int i = 0; i < 300 && lq2.Busy; i++) await Task.Delay(100);
+    Gemini.FakeResponse = null;
+    Config.Set("final_group_seconds", groupSec);
+    var tmd = File.Exists(lq2.TranscriptPath) ? File.ReadAllText(lq2.TranscriptPath) : "";
+    var smd = File.Exists(lq2.SummaryPath) ? File.ReadAllText(lq2.SummaryPath) : "";
+    Check(tmd.Contains(Lesson.IncompleteMark + " de transcriptie is onvolledig") && tmd.Contains("alleen als live-tekst") && tmd.Contains("afgekapt")
+          && lq2.TranscriptWarning() != null, "Onvolledige transcriptie: Let op-regel met de delen\n" + tmd.Split('\n').FirstOrDefault(x => x.StartsWith("**Let")));
+    Check(lq2.Snapshot().Final.Progress.StartsWith("⚠ Klaar, maar onvolledig") && smd.Contains("onvolledige transcriptie"),
+          "Status en samenvatting melden de onvolledige transcriptie: " + lq2.Snapshot().Final.Progress);
+    Check(File.Exists(Path.Combine(lq2.Dir, "opname.wav")) && new FileInfo(Path.Combine(lq2.Dir, "opname.wav")).Length == 44 + Util.SR * 2 * 12
+          && Util.ReadWavPcm(File.ReadAllBytes(Path.Combine(lq2.Dir, "opname.wav"))).Length == Util.SR * 2 * 12, "opname.wav stap voor stap geschreven");
+    lq2.RedoTranscript();     // zoals de knop Opnieuw transcriberen
+    for (int i = 0; i < 300 && lq2.Busy; i++) await Task.Delay(100);
+    Check(lq2.Snapshot().Final.Progress == "Klaar" && lq2.TranscriptWarning() is null, "Opnieuw verwerkt: volledig, zonder Let op");
+    lq2.Close();
+
+    // audio die niet op schijf kan: elders veiligstellen bij het verlaten
+    var lr = new Lesson("Reddingstest", "Biologie", "", "", "");
+    Directory.CreateDirectory(Path.Combine(lr.Dir, "stukken", "00000.wav.tmp"));
+    var chr = new Chunker(lr.AddChunk, 5, 10);
+    var spr = Noise(6);
+    for (int i = 0; i < spr.Length; i += 3200) chr.Push(spr[i..(i + 3200)]);
+    chr.Flush();
+    var un = lr.Snapshot().Unsaved;
+    var rescued = lr.RescueUnsaved();
+    Check(un > 0 && rescued != null && File.Exists(Path.Combine(rescued, "stukken", "00000.wav")) && File.Exists(Path.Combine(rescued, "LEESMIJ.txt"))
+          && lr.Snapshot().Unsaved == 0 && lr.RescueUnsaved() is null, $"{un} stuk(ken) veiliggesteld in {rescued}");
+    lr.Close();
+
+    // ontbrekende metagegevens: het stuk komt opnieuw in de wachtrij
+    var lm = new Lesson("Metatest", "Biologie", "", "", "");
+    var chm = new Chunker(lm.AddChunk, 5, 10);
+    var spm = Noise(12);
+    for (int i = 0; i < spm.Length; i += 3200) chm.Push(spm[i..(i + 3200)]);
+    chm.Flush();
+    for (int i = 0; i < 100 && lm.Snapshot().Pending > 0; i++) await Task.Delay(100);
+    lm.Close();
+    File.Delete(Path.Combine(lm.Dir, "stukken", "00001.json"));
+    var lm2 = Lesson.Open(lm.Dir);
+    var c1 = lm2.Snapshot().Chunks.First(c => c.Seq == 1);
+    Check(c1.Status == "fout" && (c1.Error ?? "").Contains("metagegevens ontbraken") && Math.Abs(c1.Start - lm2.Snapshot().Chunks[0].Dur) < 0.01
+          && File.Exists(Path.Combine(lm.Dir, "stukken", "00001.json")), $"Metagegevens hersteld: #1 {c1.Status}, {c1.Error}");
+    lm2.Close();
+
+    // notities: in het geheugen ook als schrijven mislukt, daarna opnieuw geschreven
+    var notesFile = Path.Combine(lm2.Dir, "notities.md");
+    Directory.CreateDirectory(notesFile + ".tmp");
+    string? nErr = null;
+    try { lm2.SetNotes("nieuwe notitie"); } catch (Exception e) { nErr = e.Message; }
+    Directory.Delete(notesFile + ".tmp");
+    var nMem = lm2.Notes;
+    lm2.SetNotes("nieuwe notitie");
+    Check(nErr != null && nMem == "nieuwe notitie" && File.ReadAllText(notesFile) == "nieuwe notitie", "Notities: in het geheugen bewaard en later alsnog geschreven");
+
+    // instellingen en logboek
+    Check(Config.Set("level", "testniveau") && Config.Str("level") == "testniveau", "Instelling bewaard (Set geeft true)");
+    Check(Log.Mask("sleutel AIzaSyA1234567890abcdefghijklmnop en sk-ant-api03-abcdefghijkl") == "sleutel [sleutel verborgen] en [sleutel verborgen]",
+          "Logboek verbergt sleutels");
+    Check(Config.Damaged is null && !Config.Frozen, "Instellingen in orde bij het starten");
+    Breaker.BaseDelay = TimeSpan.FromSeconds(30);
 }
 
 // 11. Bewaking
